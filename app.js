@@ -177,9 +177,26 @@ function defaultState() {
   };
 }
 /* fill anything missing (older saves, imports) without touching what exists */
+/* a save can arrive from a link or a pasted backup: nothing in it may turn into page markup.
+   Ids and map keys go into attributes, so they lose quotes and angle brackets; any other text loses only
+   what would start a tag ("<b" becomes "‹b"; "I <3 it" is left alone). Text is escaped when shown anyway. */
+const UNSAFE_ID = /["'<>&`]/g, TAG_START = /<(?=[a-zA-Z!\/?])/g;
+function scrubSave(v, key, depth) {
+  if (depth > 14) return v;
+  if (typeof v === 'string') return key === 'id' || /Id$/.test(key) ? v.replace(UNSAFE_ID, '_') : TAG_START.test(v) ? (TAG_START.lastIndex = 0, v.replace(TAG_START, '\u2039')) : v;
+  if (!v || typeof v !== 'object') return v;
+  if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) v[i] = scrubSave(v[i], key, depth + 1); return v; }
+  for (const k of Object.keys(v)) {
+    let nk = k;
+    if (/["<>`]/.test(k)) { nk = k.replace(/["<>`]/g, '_'); if (nk in v) nk += '_'; v[nk] = v[k]; delete v[k]; }
+    v[nk] = scrubSave(v[nk], nk, depth + 1);
+  }
+  return v;
+}
 function normalize(s) {
   const d = defaultState();
   if (!s || typeof s !== 'object') return d;
+  scrubSave(s, '', 0);
   for (const k in d) if (k !== 'sid' && (!(k in s) || s[k] == null)) s[k] = d[k];   // a save id is only ever made with a new save
   for (const k of ['set', 'seen', 'life', 'nut', 'soc', 'q', 'streak']) s[k] = Object.assign({}, d[k], s[k]);
   s.xp = Object.assign(zeroStats(), s.xp);
@@ -258,7 +275,11 @@ function writeLocal() {
   if (CLOUD_ON && (!ME || S.demo)) return;   // nobody signed in, or a preview: nothing is written
   const json = JSON.stringify(S), t = Date.now();
   const r = LS.set(KEY, json);
-  if (CLOUD_ON) { LS.set(KEY + '_t', String(t)); mirrorSave(json, t); }
+  if (CLOUD_ON) {
+    if (r === true) LS.set(KEY + '_t', String(t));
+    else { LS.del(KEY); LS.del(KEY + '_t'); }   // full: an old copy here must never look newest
+    mirrorSave(json, t); if (r !== true) flushMirror();
+  }
   if (r !== true && !saveWarned && !CLOUD_ON) { saveWarned = true; toast('Progress could not be saved: this browser blocked storage or it is full.', null, { icon: 'i-info' }); }
 }
 const ASLEEP_NOW = () => typeof ASLEEP !== 'undefined' && ASLEEP;
@@ -1445,7 +1466,7 @@ ACT.wOpen = d => {
 ACT.wDel = (d, el) => {
   if (!el.dataset.sure) { el.dataset.sure = 1; el.innerHTML = ic('i-trash') + 'Tap again to delete'; return; }
   const w = S.workouts.find(x => x.id === d.v); if (!w) return;
-  S.workouts = S.workouts.filter(x => x.id !== d.v); SY.allowShrink = true;   // asked for: the cloud keeps a restore point
+  S.workouts = S.workouts.filter(x => x.id !== d.v); allowShrinkNow();   // asked for: the cloud keeps a restore point
   S.life.workouts = Math.max(0, S.life.workouts - 1); S.life.sets = Math.max(0, S.life.sets - (w.sets || 0)); S.life.volume = Math.max(0, S.life.volume - (w.vol || 0)); S.life.prs = Math.max(0, S.life.prs - (w.prs || []).length);
   rebuildPRs(); save(); closeSheets(); toast('Workout removed from history', null, { icon: 'i-trash' }); rerender();
 };
@@ -2594,7 +2615,7 @@ ACT.resetOk = async () => {
   S = defaultState();
   if (old.sid) S.sid = old.sid;
   Object.assign(S, { name: old.name, focus: old.focus, disMode: 'light' }); S.set = Object.assign({}, old.set); S.seen.whatsNew = WN; S.seen.greet = today();
-  SY.allowShrink = true; save(true); if (CLOUD_ON && ME) releaseSync('reset'); closeSheets(); syncTheme(); go('home'); rerender();
+  allowShrinkNow(); save(true); if (CLOUD_ON && ME) releaseSync('reset'); closeSheets(); syncTheme(); go('home'); rerender();
   celebrate({ avatar: avatarSVG(0, 150), eyebrow: 'Day one, again', title: 'Unforged', text: 'Level 0. Nothing given, everything earnable. Log one real thing today.', btn: 'Light it' });
 };
 
@@ -2629,7 +2650,8 @@ ACT.importOk = async () => {
   if (CLOUD_ON && ME) await holdSync();
   if (CLOUD_ON && ME) { await keepAside('before a restore from a backup', cloudCopy(S)); await movePhotos(got); keepMovedPhotos(s, got); }
   if (S.sid) s.sid = S.sid;
-  MIGRATION = null; s.demo = false; s.live = null; S = s; rebuildPRs(); SY.allowShrink = true; save(true); if (CLOUD_ON && ME) releaseSync('import'); closeSheets(); syncTheme(); go('home'); rerender();
+  if (CLOUD_ON && ME) keepBoard(s, S);   // a backup never puts someone back on the friends board
+  MIGRATION = null; s.demo = false; s.live = null; S = s; rebuildPRs(); allowShrinkNow(); save(true); if (CLOUD_ON && ME) releaseSync('import'); closeSheets(); syncTheme(); go('home'); rerender();
   toast('Progress restored', null, { icon: 'i-refresh', gold: 1 });
 };
 function readBackupLocal(raw) {
@@ -2670,9 +2692,15 @@ function demoState() {
 }
 const REAL = () => (CLOUD_ON && ME ? KEY + '_real' : 'forge_v4_real');
 let DEMO_REAL = null;   // the cloud build keeps the real save in memory during a preview (nothing of the preview is written)
+let DEMO_STARTING = false;
 ACT.demoOn = async () => {
   if (S.live) { toast('Finish or discard the workout first', null, { icon: 'i-info' }); return; }
-  if (CLOUD_ON && ME) { await holdSync(); writeLocal(); DEMO_REAL = S; }
+  if (S.demo || DEMO_STARTING) return;   // a second tap while the first one waits
+  if (CLOUD_ON && ME) {
+    DEMO_STARTING = true; await holdSync(); DEMO_STARTING = false;
+    if (SY.busy || S.demo) { releaseSync('preview-busy'); if (!S.demo) toast('Saving your progress first. Try again in a moment.', null, { icon: 'i-cloud' }); return; }
+    writeLocal(); DEMO_REAL = S;
+  }
   else try { LS.set(REAL(), JSON.stringify(S)); } catch (e) { }
   S = demoState(); save(true); syncTheme(); syncDemo(); go('home'); rerender(); toast('Preview account. Your progress is saved.', null, { icon: 'i-sparkle', gold: 1 });
 };
@@ -2759,16 +2787,22 @@ function mergeAt(path, b, l, r, ctx) {
   }
   return mClone(l);
 }
+/* keys with the repeat number added: the same rep logged twice in a day is two entries, not one */
+function mKeyed(list, keyFn) {
+  const n = new Map();
+  return list.map(x => { const k = keyFn(x), i = n.get(k) || 0; n.set(k, i + 1); return [k + '#' + i, x]; });
+}
 function mergeList(path, b, l, r, keyFn, ctx) {
-  const kb = new Map(b.map(x => [keyFn(x), x])), kr = new Map(r.map(x => [keyFn(x), x])), seen = new Set(), out = [];
-  for (const x of l) {
-    const k = keyFn(x); if (seen.has(k)) continue; seen.add(k);
+  const kl = mKeyed(l, keyFn), kry = mKeyed(r, keyFn);
+  const kb = new Map(mKeyed(b, keyFn)), kr = new Map(kry), seen = new Set(), out = [];
+  for (const [k, x] of kl) {
+    if (seen.has(k)) continue; seen.add(k);
     if (kr.has(k)) out.push(x !== null && typeof x === 'object' ? mergeAt(path + '[]', kb.get(k), x, kr.get(k), ctx) : x);
     else if (kb.has(k)) { if (!mEq(kb.get(k), x)) out.push(mClone(x)); }   // deleted there: dropped unless edited here
     else out.push(mClone(x));                                               // new here
   }
-  for (const y of r) {
-    const k = keyFn(y); if (seen.has(k)) continue; seen.add(k);
+  for (const [k, y] of kry) {
+    if (seen.has(k)) continue; seen.add(k);
     if (kb.has(k)) { if (!mEq(kb.get(k), y)) out.push(mClone(y)); }         // deleted here: dropped unless edited there
     else out.push(mClone(y));                                               // new there
   }
@@ -2790,10 +2824,14 @@ function mergeStreak(l, r) {
   const pick = (l.last || '') > (r.last || '') ? l : (r.last || '') > (l.last || '') ? r : ((l.count || 0) >= (r.count || 0) ? l : r);
   return { count: pick.count || 0, last: pick.last || '', best: Math.max(l.best || 0, r.best || 0, pick.count || 0) };
 }
-function mergePRs(l, r) {
+function mergePRs(l, r, base, hasBase) {
   const out = {};
   for (const k of new Set([...Object.keys(l || {}), ...Object.keys(r || {})])) {
-    const a = l && l[k], b = r && r[k];
+    const a = l && l[k], b = r && r[k], o = base && base[k];
+    if (hasBase && o !== undefined) {   // one side left it as it was: the other side's change stands (a deleted PR stays deleted)
+      if (mEq(o, a)) { if (b !== undefined) out[k] = mClone(b); continue; }
+      if (mEq(o, b)) { if (a !== undefined) out[k] = mClone(a); continue; }
+    }
     if (!a || !b) { out[k] = mClone(a || b); continue; }
     const best = (+b.best || 0) > (+a.best || 0) ? b : a;
     out[k] = Object.assign(mClone(best), { wMax: Math.max(+a.wMax || 0, +b.wMax || 0) });
@@ -2809,10 +2847,13 @@ function mergeSaves(base, local, remote, opts) {
   const target = [local.day && local.day.date, remote.day && remote.day.date].filter(Boolean).sort().pop();
   const b = strip(mRoll(base, target)), l = strip(mRoll(local, target)), r = strip(mRoll(remote, target));
   const out = mergeAt('', b || undefined, l, r, ctx);
-  out.streak = mergeStreak(l.streak, r.streak);
-  out.prs = mergePRs(l.prs, r.prs);
+  const same = (bv, v) => !!b && mEq(bv, v);
+  out.streak = same(b && b.streak, l.streak) ? mClone(r.streak) : same(b && b.streak, r.streak) ? mClone(l.streak) : mergeStreak(l.streak, r.streak);
+  out.prs = mergePRs(l.prs, r.prs, b && b.prs, !!b);
   // quests belong to one day: the later day wins, the same day keeps every completion
-  if (l.q && r.q && l.q.date !== r.q.date) out.q = mClone((l.q.date || '') > (r.q.date || '') ? l.q : r.q);
+  if (same(b && b.q, l.q) && r.q) out.q = mClone(r.q);
+  else if (same(b && b.q, r.q) && l.q) out.q = mClone(l.q);
+  else if (l.q && r.q && l.q.date !== r.q.date) out.q = mClone((l.q.date || '') > (r.q.date || '') ? l.q : r.q);
   else if (l.q && r.q) out.q = { date: l.q.date, ids: mClone(l.q.ids), done: Object.assign({}, r.q.done, l.q.done), chest: Math.max(+l.q.chest || 0, +r.q.chest || 0) };
   // weekly social challenges belong to one week
   if (l.soc && r.soc && l.soc.week !== r.soc.week) {
@@ -3012,17 +3053,20 @@ async function syncFailed(e) {
 /* a push we never heard back from turned out to have landed */
 function landed() {
   const p = SY.pending; SY.pending = null;
-  SY.base = p.data; SY.rev = p.rev; if (p.shrink) SY.allowShrink = false;
+  SY.base = p.data; SY.rev = p.rev; if (p.shrink && (p.seq == null || p.seq === SY.seq)) SY.allowShrink = false;
   if (p.local) applySave(mergeSaves(p.local, cloudCopy(S), p.data));   // it was a merge: bring this device up to it
 }
-const didLand = row => !!(SY.pending && row && (row.push_id === SY.pending.id || (row.recent_pushes || []).includes(SY.pending.id)));
+/* this browser's own id, so the cloud can keep its last push (recent_pushes only holds the last 20 from anyone) */
+const INSTALL = (() => { let i = LS.get('forge_install'); if (!i || !/^[a-z0-9]{6,40}$/.test(i)) { i = uid('i'); LS.set('forge_install', i); } return i; })();
+const didLand = row => !!(SY.pending && row && (row.push_id === SY.pending.id || (row.recent_pushes || []).includes(SY.pending.id)
+  || (row.last_pushes && row.last_pushes[INSTALL] === SY.pending.id)));
 
 /* one pass: look at the cloud, then adopt, merge or push. true = finished, false = go round again */
 async function syncOnce() {
   const who = ME.id;
-  const r1 = await SB.from('saves').select('rev,push_id,recent_pushes').eq('user_id', who).maybeSingle();
+  const r1 = await SB.from('saves').select('rev,push_id,recent_pushes,last_pushes').eq('user_id', who).maybeSingle();
   if (r1.error) throw cloudErr(r1);
-  if (!ME || ME.id !== who || S.demo) return true;
+  if (!ME || ME.id !== who || S.demo || ASLEEP) return true;
   const row = r1.data;
   if (!row) return await firstUpload(who);
   if (didLand(row)) { landed(); await keepMeta(); }   // our last push landed; we just never heard back
@@ -3030,11 +3074,12 @@ async function syncOnce() {
   if (row.rev === SY.rev && SY.base) {
     const seqAt = SY.seq;
     if (seqAt === SY.doneSeq) { synced(); return true; }
+    if (!SY.pending && mEq(cloudCopy(S), SY.base)) { SY.doneSeq = seqAt; synced(); return true; }
     return await push(who, row.rev, null, null, seqAt, null);
   }
-  const r2 = await SB.from('saves').select('data,rev,push_id,recent_pushes').eq('user_id', who).maybeSingle();
+  const r2 = await SB.from('saves').select('data,rev,push_id,recent_pushes,last_pushes').eq('user_id', who).maybeSingle();
   if (r2.error) throw cloudErr(r2);
-  if (!ME || ME.id !== who || S.demo) return true;
+  if (!ME || ME.id !== who || S.demo || ASLEEP) return true;
   const full = r2.data;
   if (!full) return false;
   const remote = full.data;
@@ -3056,14 +3101,17 @@ function adoptCloud(remote, rev) {
 }
 /* write to the cloud, only if it is still at cloudRev (compare-and-swap) */
 async function push(who, cloudRev, merged, remote, seqAt, localSnap) {
+  if (SY.pending && SY.pending.rev === cloudRev + 1) return await resend(who, cloudRev);
   const data = merged || cloudCopy(S);
   const against = remote || SY.base;
   if (!SY.allowShrink && wouldWipe(data, against)) return guardTripped(data, cloudRev);
   const id = (SY.allowShrink ? 'keep-' : '') + uid('x'), rev = cloudRev + 1;   // keep- asks the server for a restore point first
-  SY.pending = { id, rev, data, local: merged ? localSnap : null, shrink: SY.allowShrink }; await keepMeta();
-  const row = Object.assign({ data, rev, push_id: id, app_version: 'forge-' + VERSION, device: DEVICE }, saveSummary(data));
+  SY.pending = { id, rev, data, local: merged ? localSnap : null, shrink: SY.allowShrink, seq: seqAt }; await keepMeta();
+  if (ASLEEP || !ME || ME.id !== who) return true;
+  const row = Object.assign({ data, rev, push_id: id, push_from: INSTALL, app_version: 'forge-' + VERSION, device: DEVICE }, saveSummary(data));
   const r = await SB.from('saves').update(row).eq('user_id', who).eq('rev', cloudRev).select('rev');
   if (r.error) throw cloudErr(r);
+  if (ASLEEP || !ME || ME.id !== who) return true;   // put to sleep, or signed out, while it was out
   const rows = r.data;
   // the cloud is no longer at cloudRev. Usually another device saved first, but it can also be this very push:
   // a browser re-sends a request whose answer was lost, and the copy is refused. SY.pending stays until the
@@ -3081,12 +3129,26 @@ async function push(who, cloudRev, merged, remote, seqAt, localSnap) {
   synced();
   return true;
 }
+/* a push we never heard back from, against the rev the cloud is still at: send that very push again (same id),
+   so whichever copy lands, the other is refused and recognised. A new id would let both count. */
+async function resend(who, cloudRev) {
+  const p = SY.pending;
+  if (ASLEEP || !ME || ME.id !== who) return true;
+  const row = Object.assign({ data: p.data, rev: p.rev, push_id: p.id, push_from: INSTALL, app_version: 'forge-' + VERSION, device: DEVICE }, saveSummary(p.data));
+  const r = await SB.from('saves').update(row).eq('user_id', who).eq('rev', cloudRev).select('rev');
+  if (r.error) throw cloudErr(r);
+  if (ASLEEP || !ME || ME.id !== who || SY.pending !== p) return true;
+  if (r.data && r.data.length) { landed(); SY.rev = r.data[0].rev; await keepMeta(); }
+  return false;   // look again: either it landed now, or the earlier copy did, or another device saved
+}
 async function firstUpload(who) {
   if (!S || !S.name) return true;   // nothing to save before onboarding
   const data = cloudCopy(S), id = uid('x');
   SY.pending = { id, rev: 1, data }; await keepMeta();
   const seqAt = SY.seq;
-  const r = await SB.from('saves').insert(Object.assign({ user_id: who, data, rev: 1, push_id: id, app_version: 'forge-' + VERSION, device: DEVICE }, saveSummary(data)));
+  if (ASLEEP || !ME || ME.id !== who) return true;
+  const r = await SB.from('saves').insert(Object.assign({ user_id: who, data, rev: 1, push_id: id, push_from: INSTALL, app_version: 'forge-' + VERSION, device: DEVICE }, saveSummary(data)));
+  if (ASLEEP || !ME || ME.id !== who) return true;
   if (r.error) { if (r.error.code === '23505') return false; throw cloudErr(r); }   // another device got there first
   SY.pending = null; SY.base = data; SY.rev = 1; await keepMeta();
   if (SY.seq === seqAt) SY.doneSeq = seqAt;
@@ -3150,6 +3212,9 @@ function useAccount(user) {
   SY.seq = LS.get(dirtyKey(ME.id)) ? 1 : 0; SY.doneSeq = 0;   // changes left from last time still count
   SY.state = 'idle'; SY.ready = false; SY.fails = 0; SY.snooze = 0;
 }
+/* a Reset, Restore or deletion was asked for: the next push may shrink the save. Kept on the device at once,
+   so a restart before the push does not lose it (the wipe guard would undo the reset) */
+function allowShrinkNow() { SY.allowShrink = true; keepMeta(); }
 async function loadMeta() {
   SY.ready = false; SY.allowShrink = false;
   try { const m = await IDB.get('kv', 'sync_' + ME.id); if (m) { SY.rev = m.rev || 0; SY.base = m.base || null; SY.pending = m.pending || null; SY.allowShrink = !!m.shrink; } else { SY.rev = 0; SY.base = null; SY.pending = null; } }
@@ -3172,6 +3237,7 @@ async function cloudSignOut(forget) {
   SY.mine = true;
   try { await SB.auth.signOut({ scope: 'local' }); } catch (e) { }
   SY.mine = false;
+  dropMove();
   const id = ME && ME.id;
   if (id && forget) {
     LS.del(ukey(id)); LS.del(ukey(id) + '_t'); LS.del(ukey(id) + '_real'); LS.del(dirtyKey(id));
@@ -3355,6 +3421,7 @@ async function afterSignIn(user, isNew) {
   try { const r = await SB.from('saves').select('data,rev,push_id').eq('user_id', ME.id).maybeSingle(); if (r.error) throw r.error; row = r.data; }
   catch (e) { reached = false; console.warn('Forge: first look at the cloud failed', e); }
   const mv = await moveState();
+  if (mv && local && SY.seq !== SY.doneSeq && !looksEmpty(cloudCopy(local))) await keepAside('this device before the move', cloudCopy(local));
   if (row) {
     if (mv && !looksEmpty(mv.state)) return pickMoveOrAccount(mv, row);
     if (local && SY.base) { S = pickStart(local, SY.seq !== SY.doneSeq); openApp(); syncNow('signin'); return; }
@@ -3383,9 +3450,12 @@ function openApp(h) {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function bootWeb(raw) {
   if (raw.startsWith('move=')) { stashMove(raw.slice(5)); raw = ''; try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { } }
+  const badLink = /(^|&)(error_code|error_description)=/.test(raw), tokenLink = /(^|&)access_token=/.test(raw);
   if (/(^|&)(access_token|refresh_token|error|error_code|error_description|type)=/.test(raw)) raw = '';   // a sign-in link, for supabase-js
   raw = decodeURIComponent(raw);
   cloudClient(); const other = singleTab(); startSyncTimers(); swRegister();
+  // a move that waited for the internet is offered again once it is back
+  window.addEventListener('online', () => { if (MOVE.code && ME && S && S.name && !MOVE.held && !SHEETS.length && !ASLEEP && SY.state !== 'signedout') offerMoveNow(); });
   await other;   // another open copy writes down its last change first
   const who = lastWho();
   if (who) {
@@ -3394,8 +3464,10 @@ async function bootWeb(raw) {
     if (local || SY.base) {
       S = pickStart(local, dirty);
       const inApp = enterApp(raw);
-      await Promise.race([syncNow('start'), wait(4500)]);
-      if (inApp) dayStart();
+      const first = syncNow('start');
+      await Promise.race([first, wait(4500)]);
+      // a stale copy must not burn a streak shield another device made unnecessary
+      if (inApp) Promise.race([first, wait(20000)]).then(() => { if (!ASLEEP) dayStart(); });
       await loadMoveStash(); if (MOVE.code && SY.state !== 'signedout') offerMoveNow();
       return;
     }
@@ -3406,9 +3478,27 @@ async function bootWeb(raw) {
   await loadMoveStash(); if (MOVE.code) await moveState();
   let session = null;
   try { const r = await SB.auth.getSession(); session = r.data && r.data.session; } catch (e) { }
+  if (session && tokenLink) return confirmLink(session.user);   // a link someone else made could sign this device in to their account
   if (session) return afterSignIn(session.user, false);
+  if (badLink) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { } showAuth('in', 'That email link has expired or was already used. Ask for a new one below.'); return; }
   showAuth('up');
 }
+/* a sign-in link on a device nobody uses Forge on yet: show whose account it is before using it */
+let LINK_USER = null;
+function confirmLink(user) {
+  LINK_USER = user;
+  const old = $('#onb'); if (old) old.remove();
+  const el = document.createElement('div'); el.className = 'onb asleep'; el.id = 'onb';
+  el.innerHTML = `<div class="ob" style="align-items:center;text-align:center">${brandMark(64)}<h2>Is this you?</h2><p class="t2" style="max-width:300px">This link signs you in as <b style="color:var(--fg)">${esc(user.email || 'an account')}</b>. Only continue if that is your email.</p></div><button class="btn primary block lg" data-a="linkYes">That's me, continue</button><button class="btn quiet block" data-a="linkNo">Not me</button>`;
+  $('#app').appendChild(el);
+}
+ACT.linkYes = () => { const u = LINK_USER; LINK_USER = null; if (!u) return; const el = $('#onb'); if (el) el.remove(); afterSignIn(u, false); };
+ACT.linkNo = async () => {
+  LINK_USER = null; closeSheets();
+  try { SY.mine = true; await SB.auth.signOut({ scope: 'local' }); } catch (e) { } SY.mine = false;
+  const el = $('#onb'); if (el) el.remove();
+  showAuth('up', 'Not signed in. That link was for someone else\'s account.');
+};
 /* no unsynced changes: the copy the cloud agreed to is the truth (a stale localStorage copy never wins) */
 function pickStart(local, dirty) {
   if (local && (dirty || !SY.base)) return local;
@@ -3452,15 +3542,20 @@ function reloadIfQuiet() {
 
 /* ---------- moving in from the old Forge (#move=...) ---------- */
 const MOVE = { code: '', line: '', data: null };
+const MOVE_KEEP_MS = 86400000;   // a move link waits a day (an email confirm takes minutes), then it is forgotten
 function stashMove(code) {
   MOVE.code = code; MOVE.data = null;
   try { sessionStorage.setItem('forge_move', code); } catch (e) { }
-  IDB.put('kv', 'move', code).catch(() => { });
+  IDB.put('kv', 'move', { code, at: Date.now() }).catch(() => { });
 }
 async function loadMoveStash() {
   if (MOVE.code) return;
+  let kept = null; try { kept = await IDB.get('kv', 'move'); } catch (e) { }
+  if (typeof kept === 'string') kept = { code: kept, at: Date.now() };   // saved before it had a time
+  if (kept && !(kept.code && Date.now() - (kept.at || 0) < MOVE_KEEP_MS)) { kept = null; dropMove(); }
   let c = null; try { c = sessionStorage.getItem('forge_move'); } catch (e) { }
-  if (!c) { try { c = await IDB.get('kv', 'move'); } catch (e) { } }
+  if (c && !(kept && kept.code === c)) { try { sessionStorage.removeItem('forge_move'); } catch (e) { } c = null; }   // already moved in (or forgotten) elsewhere
+  if (!c && kept) c = kept.code;
   if (c) MOVE.code = c;
 }
 async function dropMove() {
@@ -3537,7 +3632,7 @@ async function bringMove(mv) {
     <div class="card flat"><div class="t" style="font-weight:750">${esc(mv.state.name || 'Your save')}</div><div class="small t2" style="margin-top:4px">${esc(saveLine(mv.state))}</div></div>
     ${mv.left ? `<p class="small t3">${plural(mv.left, 'photo')} stayed behind in the old Forge (too big for the link).</p>` : ''}
     <button class="btn primary block lg" data-a="moveYes">Bring it into my account</button>
-    <button class="btn quiet block" data-a="moveNo">${usingForge() ? 'Not now' : 'Start fresh instead'}</button>`, { onClose: () => { if (MOVE.code && !MOVE.busy) ACT.moveNo(); } });
+    <button class="btn quiet block" data-a="moveNo">${usingForge() ? 'Not now' : 'Start fresh instead'}</button>`, { onClose: () => { if (MOVE.code && !MOVE.busy) setTimeout(() => { if (MOVE.code && MOVE.data === mv && !SHEETS.length) bringMove(mv); }, 0); } });
 }
 ACT.moveYes = async () => {
   const mv = MOVE.data; if (!mv) return; MOVE.busy = 1; closeSheets(); MOVE.busy = 0;
@@ -3545,7 +3640,7 @@ ACT.moveYes = async () => {
   if (usingForge()) await keepAside('before moving in the old Forge', cloudCopy(S));
   const s = mv.state; s.sid = (usingForge() && S.sid) || s.sid || uid('s'); keepMovedPhotos(s, mv);
   if (usingForge()) keepBoard(s, S);
-  S = s; SY.allowShrink = true; await dropMove();
+  S = s; allowShrinkNow(); await dropMove();
   rebuildPRs(); writeUser(); cloudTouch(); openApp(); moveRelease();
   toast('Your progress moved in. It now saves to your account.', null, { icon: 'i-cloud', gold: 1, ms: 4500 });
 };
@@ -3576,7 +3671,7 @@ ACT.moveKeep = async d => {
     // replace what the cloud has now (its changes since are kept on top, like any other edit)
     SY.base = JSON.parse(JSON.stringify(row.data)); SY.rev = row.rev; SY.pending = null; await keepMeta();
     const s = mv.state; s.sid = row.data.sid || uid('s'); keepMovedPhotos(s, mv); keepBoard(s, inApp ? S : row.data);
-    SY.allowShrink = true; S = normalize(s); rebuildPRs(); writeUser(); cloudTouch();
+    allowShrinkNow(); S = normalize(s); rebuildPRs(); writeUser(); cloudTouch();
     toast('Using the old Forge\'s progress. Your account\'s earlier save is a restore point.', null, { icon: 'i-cloud', ms: 5000 });
   } else {
     if (mv) await keepAside('old Forge (not used)', mv.state);
@@ -3668,7 +3763,7 @@ ACT.signOutGo = async d => {
   if (S.live) { toast('Finish or discard the workout first', null, { icon: 'i-info' }); return; }
   closeSheets();
   const clear = d.v === 'clear' && SY.seq === SY.doneSeq;
-  await cloudSignOut(clear);
+  await holdSync(); await cloudSignOut(clear); SY.hold = 0;
   S = defaultState(); CUR = 'home'; $('#scroller').innerHTML = ''; drawTabbar();
   showAuth('in', 'Signed out.');
 };
@@ -3697,7 +3792,9 @@ ACT.restoreGo = async (d, el) => {
     await keepAside('before a restore', cloudCopy(S));
     const r = await SB.rpc('restore_save', { hist_id: +d.v }); if (r.error) throw r.error;
     const { data: full, error } = await SB.from('saves').select('data,rev').eq('user_id', ME.id).single(); if (error) throw error;
-    adoptCloud(full.data, full.rev); releaseSync('restored'); closeSheets(); go('home');
+    const board = S.set && S.set.board ? 1 : 0, was = full.data.set && full.data.set.board ? 1 : 0;
+    adoptCloud(full.data, full.rev);
+    if (board !== was) { S.set.board = board; save(true); }   // a restore point never changes who sees you on the friends board releaseSync('restored'); closeSheets(); go('home');
     toast('Restored. Your previous save is a restore point now.', null, { icon: 'i-history', gold: 1 });
   } catch (e) { releaseSync('restore-failed'); el.disabled = false; toast('Could not restore: ' + (e.message || 'offline'), null, { icon: 'i-info' }); }
 };
@@ -3715,7 +3812,7 @@ ACT.spareGo = async d => {
   if (!s || !s.xp) { toast('That copy cannot be read', null, { icon: 'i-info' }); return; }
   await holdSync();
   await keepAside('before using a device copy', cloudCopy(S));
-  SY.allowShrink = true; applySave(s); rebuildPRs(); save(true); releaseSync('spare'); closeSheets(); go('home');
+  keepBoard(s, S); allowShrinkNow(); applySave(s); rebuildPRs(); save(true); releaseSync('spare'); closeSheets(); go('home');
   toast('Using the device copy', null, { icon: 'i-history', gold: 1 });
 };
 
@@ -3724,14 +3821,26 @@ ACT.deleteOpen = () => sheet(`<div class="shead"><div><div class="over" style="c
   <p class="t2">Your account, your progress, every restore point and every photo in the cloud are deleted for good. This cannot be undone. Back up first if you might want any of it.</p>
   <button class="btn ghost block" data-a="exportOpen">Back up first</button>
   <label class="lbl" for="del-word">Type DELETE to confirm</label><input class="inp" id="del-word" autocomplete="off" autocapitalize="characters">
+  <label class="lbl" for="del-pass">Your password</label><input class="inp" id="del-pass" type="password" autocomplete="current-password">
   <button class="btn danger block lg" data-a="deleteGo">Delete my account</button>`);
 ACT.deleteGo = async (d, el) => {
   if ((($('#del-word') || {}).value || '').trim().toUpperCase() !== 'DELETE') { toast('Type DELETE to confirm', null, { icon: 'i-info' }); return; }
-  el.disabled = true; await holdSync();
+  const pass = ($('#del-pass') || {}).value || '';
+  if (!pass) { toast('Type your password to confirm', null, { icon: 'i-info' }); return; }
+  el.disabled = true;
+  // the password again: a stolen sign-in alone can never delete an account
+  const chk = await SB.auth.signInWithPassword({ email: ME.email, password: pass }).catch(e => ({ error: e }));
+  if (chk.error || !chk.data || !chk.data.user || chk.data.user.id !== ME.id) { el.disabled = false; toast(chk.error && /fetch|network/i.test(chk.error.message || '') ? 'Could not reach the cloud. Try again online.' : 'That password is not right', null, { icon: 'i-info' }); return; }
+  await holdSync();
   try {
-    const list = await SB.storage.from('photos').list(ME.id, { limit: 1000 });
-    const names = (list.data || []).map(f => ME.id + '/' + f.name);
-    if (names.length) { const rm = await SB.storage.from('photos').remove(names); if (rm.error) throw rm.error; }
+    for (let round = 0; round < 50; round++) {
+      const list = await SB.storage.from('photos').list(ME.id, { limit: 1000 });
+      if (list.error) throw list.error;
+      const names = (list.data || []).map(f => ME.id + '/' + f.name);
+      if (!names.length) break;
+      const rm = await SB.storage.from('photos').remove(names); if (rm.error) throw rm.error;
+      if (names.length < 1000) break;
+    }
     const r = await SB.rpc('delete_my_account'); if (r.error) throw r.error;
     for (const p of S.photos) { try { await IDB.del('photos', p.id); } catch (e) { } }
     try { await IDB.del('kv', 'keep_' + ME.id); } catch (e) { }
@@ -3755,16 +3864,21 @@ async function boardLoad() {
 function singleTab() {
   if (!('BroadcastChannel' in window)) return Promise.resolve();
   const me = uid('t'), ch = new BroadcastChannel('forge-tabs');
-  let heard = null;
-  const answered = new Promise(r => { heard = r; setTimeout(r, 400); });
-  ch.onmessage = e => {
+  let heard = null, giveUp = 0;
+  const answered = new Promise(r => { heard = r; giveUp = setTimeout(r, 400); });
+  ch.onmessage = async e => {
     if (!e.data || e.data.id === me) return;
     if (e.data.t === 'flushed' && e.data.to === me) { heard(); return; }
+    if (e.data.t === 'busy' && e.data.to === me) { clearTimeout(giveUp); giveUp = setTimeout(heard, 10000); return; }   // the other copy is finishing a sync
     if (e.data.t !== 'here' || ASLEEP) return;
-    if (saveT) writeLocal();
-    if (MIRROR) flushMirror();
-    ASLEEP = true; ch.postMessage({ t: 'flushed', id: me, to: e.data.id });
+    ASLEEP = true; SY.hold++;
     clearTimeout(SY.timer); clearTimeout(SY.retryT);
+    if (SY.busy) ch.postMessage({ t: 'busy', id: me, to: e.data.id });
+    if (saveT) { ASLEEP = false; writeLocal(); ASLEEP = true; }
+    if (MIRROR) await flushMirror();
+    for (let i = 0; i < 90 && SY.busy; i++) await new Promise(r => setTimeout(r, 100));   // a save on its way settles first
+    try { await keepMeta(); } catch (x) { }
+    ch.postMessage({ t: 'flushed', id: me, to: e.data.id });
     const el = document.createElement('div'); el.className = 'onb asleep'; el.id = 'asleep';
     el.innerHTML = `<div class="ob" style="align-items:center;text-align:center">${brandMark(64)}<h2>Open somewhere else</h2><p class="t2" style="max-width:300px">Forge is open in another tab or window. Use it there, or bring it back here.</p></div><button class="btn primary block lg" data-a="wakeHere">Use it here</button>`;
     $('#app').appendChild(el);

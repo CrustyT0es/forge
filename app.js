@@ -2489,42 +2489,39 @@ SCREENS.report = {
 
 /* ---------- ranks ---------- */
 SCREENS.ranks = {
-  parent: 'home', title: () => 'Ranks', eyebrow: () => CLOUD_ON && ME ? 'Friends · everyone on Forge' : 'Season preview · this device',
+  parent: 'home', title: () => 'Ranks', eyebrow: () => CLOUD_ON && ME ? 'Real players · everyone on Forge' : 'Real players only',
   render() {
-    if (CLOUD_ON && ME) { boardLoad(); const live = friendsBoard(); if (live) return live; }
-    return botBoard();
+    if (CLOUD_ON && ME) { boardLoad(); return friendsBoard(); }
+    return noBoard();
   },
 };
+// only real people: the players who switched the board on, plus you (only you see yourself while hidden)
 function friendsBoard() {
+  if (!BOARD.rows && !BOARD.err) return `<div class="card steel" style="padding:28px;text-align:center"><div class="hr-note">Loading the board…</div></div>`;
+  const mine = { n: S.name || 'You', lv: overall().level, st: liveStreak(), xp: totalXp(), me: 1 };
   const rows = (BOARD.rows || []).map(r => ({ n: r.name, lv: r.level, st: r.streak, xp: +r.xp, me: r.is_me }));
-  if (!S.set.board) rows.push({ n: S.name || 'You', lv: overall().level, st: liveStreak(), xp: totalXp(), me: 1, hidden: 1 });
-  else if (!rows.some(u => u.me)) rows.push({ n: S.name || 'You', lv: overall().level, st: liveStreak(), xp: totalXp(), me: 1 });
-  const all = rows.sort((a, b) => b.xp - a.xp);
-  if (!BOARD.rows) return BOARD.err ? '' : `<div class="card steel" style="padding:28px;text-align:center"><div class="hr-note">Loading the board…</div></div>`;
-  const others = all.filter(u => !u.me).length;
-  if (!others) return botBoard(true);
+  if (!S.set.board) { for (let i = rows.length - 1; i >= 0; i--) if (rows[i].me) rows.splice(i, 1); rows.push(mine); }
+  else if (!rows.some(u => u.me)) rows.push(mine);
+  const all = rows.sort((a, b) => b.xp - a.xp), others = all.filter(u => !u.me).length;
   const me = all.findIndex(u => u.me), top = all.slice(0, 3), order = [top[1], top[0], top[2]];
+  const note = BOARD.err && !BOARD.rows ? 'Could not reach the board (you look offline). It fills in when you are back online.'
+    : !others ? 'Nobody else is on the board yet. Send a friend the link below and they show up here.'
+    : `You are <b style="color:var(--fg)">#${me + 1}</b> of ${all.length} by lifetime XP.${S.set.board ? '' : ' Only you can see yourself here.'}`;
   return `<div class="card steel" style="padding:20px 14px 14px"><div class="podium">${order.map((u, k) => u ? `<div class="pd"><div class="nm" style="${u.me ? 'color:var(--ember-2)' : ''}">${esc(u.n)}</div><div class="tiny t3 n">Lv ${u.lv}</div><div class="blk n" style="height:${[78, 104, 62][k]}px">${[2, 1, 3][k]}</div></div>` : '<div></div>').join('')}</div></div>
-    <div class="hr-note">You are <b style="color:var(--fg)">#${me + 1}</b> of ${all.length} by lifetime XP.${S.set.board ? '' : ' Only you can see yourself here.'}</div>
-    <div class="list">${all.map((u, i) => `<div class="lb-row ${u.me ? 'me' : ''}"><span class="pos n" style="${i < 3 ? 'color:var(--gold)' : ''}">${i + 1}</span><div style="flex:1;min-width:0"><div style="font-weight:700;${u.me ? 'color:var(--ember-2)' : ''}">${esc(u.n)}${u.me ? ' (you)' : ''}</div><div class="tiny t3 n">Lv ${u.lv} · ${rankFor(u.lv)}</div></div><span class="tag n">${ic('i-flame-o')}${u.st}</span><span class="small t3 n" style="width:58px;text-align:right">${fmt(u.xp)}</span></div>`).join('')}</div>
-    ${S.set.board ? '' : `<div class="card flat" style="display:flex;gap:12px;align-items:center"><div class="grow small t2">You are hidden. Join to race your friends.</div><button class="btn sm primary" data-a="boardTog">Join the board</button></div>`}
+    <div class="hr-note">${note}</div>
+    <div class="list">${all.map((u, i) => `<div class="lb-row ${u.me ? 'me' : ''}"><span class="pos n" style="${i < 3 ? 'color:var(--gold)' : ''}">${i + 1}</span><div style="flex:1;min-width:0"><div style="font-weight:700;${u.me ? 'color:var(--ember-2)' : ''}">${esc(u.n)}${u.me && S.name ? ' (you)' : ''}</div><div class="tiny t3 n">Lv ${u.lv} · ${rankFor(u.lv)}</div></div><span class="tag n">${ic('i-flame-o')}${u.st}</span><span class="small t3 n" style="width:58px;text-align:right">${fmt(u.xp)}</span></div>`).join('')}</div>
+    ${S.set.board ? '' : `<div class="card flat" style="display:flex;gap:12px;align-items:center"><div class="grow small t2">${S.name ? 'You are hidden. Join to race your friends.' : 'Add your name in Settings to join the board.'}</div>${S.name ? '<button class="btn sm primary" data-a="boardTog">Join the board</button>' : '<button class="btn sm ghost" data-a="go" data-v="prefs">Settings</button>'}</div>`}
     ${inviteCard()}`;
+}
+// the old claude.ai copy has no accounts, so there is nobody real to rank against here
+function noBoard() {
+  return `<div class="card steel" style="padding:24px 18px;text-align:center">${ic('i-trophy')}
+    <h3 style="margin-top:10px">Ranks are for real players</h3>
+    <p class="small t2" style="margin-top:8px">The board shows real people with Forge accounts, ranked by lifetime XP. ${CLOUD_ON ? 'Sign in to see it.' : 'This copy of Forge has no accounts, so open the new Forge, sign in and race your friends there.'}</p>
+    ${CLOUD_ON || typeof NEW_HOME === 'undefined' ? '' : `<a class="btn primary block" style="margin-top:14px" href="${NEW_HOME}" target="_blank" rel="noopener">Open the new Forge</a>`}</div>`;
 }
 function inviteCard() { return CLOUD_ON ? `<div class="card flat"><div class="small t2">Bring a friend: they open the same link, make their own account, and show up here. Their progress is private to them.</div><button class="btn ghost block" data-a="inviteCopy" style="margin-top:10px">${ic('i-copy')}Copy the Forge link</button></div>` : ''; }
 ACT.inviteCopy = () => { const u = SITE(); try { navigator.clipboard.writeText(u).then(() => toast('Link copied. Send it to a friend.', null, { icon: 'i-users', gold: 1 }), () => toast(u, null, { icon: 'i-users', ms: 6000 })); } catch (e) { toast(u, null, { icon: 'i-users', ms: 6000 }); } };
-function botBoard(alone) {
-  {
-    const r = mulberry32(9), names = ['AtlasGrind', 'D_Rich22', 'ColdShowerKid', 'MaxEffort', 'QuietWolf', 'Benchmark', 'NoDaysOff_J', 'IronLuke', 'StoicSam', 'TheClimb', 'RelentlessRy', 'FirstLight', 'GritCarter', 'SteadyEddie'];
-    const bots = names.map(n => { const lv = 3 + Math.floor(r() * 34); return { n, lv, st: Math.floor(r() * r() * 120), xp: xpForLevel(lv) + Math.floor(r() * 800) }; });
-    const all = [...bots, { n: S.name || 'You', lv: overall().level, st: liveStreak(), xp: totalXp(), me: 1 }].sort((a, b) => b.xp - a.xp), me = all.findIndex(u => u.me);
-    const top = all.slice(0, 3), order = [top[1], top[0], top[2]];
-    return `<div class="card steel" style="padding:20px 14px 14px"><div class="podium">${order.map((u, k) => u ? `<div class="pd"><div class="nm" style="${u.me ? 'color:var(--ember-2)' : ''}">${esc(u.n)}</div><div class="tiny t3 n">Lv ${u.lv}</div><div class="blk n" style="height:${[78, 104, 62][k]}px">${[2, 1, 3][k]}</div></div>` : '<div></div>').join('')}</div></div>
-      <div class="hr-note">You are <b style="color:var(--fg)">#${me + 1}</b> of ${all.length} by lifetime XP.</div>
-      <div class="list">${all.map((u, i) => `<div class="lb-row ${u.me ? 'me' : ''}"><span class="pos n" style="${i < 3 ? 'color:var(--gold)' : ''}">${i + 1}</span><div style="flex:1;min-width:0"><div style="font-weight:700;${u.me ? 'color:var(--ember-2)' : ''}">${esc(u.n)}${u.me ? ' (you)' : ''}</div><div class="tiny t3 n">Lv ${u.lv} · ${rankFor(u.lv)}</div></div><span class="tag n">${ic('i-flame-o')}${u.st}</span><span class="small t3 n" style="width:58px;text-align:right">${fmt(u.xp)}</span></div>`).join('')}</div>
-      <div class="hr-note">${CLOUD_ON && ME ? (alone ? 'Nobody else is on the friends board yet, so here are some practice rivals.' : 'Practice rivals.') : 'The other names are practice rivals.'}</div>
-      ${alone ? (S.set.board ? '' : `<div class="card flat" style="display:flex;gap:12px;align-items:center"><div class="grow small t2">You are hidden from the friends board.</div><button class="btn sm primary" data-a="boardTog">Join</button></div>`) + inviteCard() : ''}`;
-  }
-}
 
 /* ---------- you ---------- */
 SCREENS.me = {
@@ -3746,7 +3743,7 @@ function accountSection() {
     </div>`;
 }
 ACT.boardTog = () => {
-  if (!S.name) return;
+  if (!S.name) { toast('Add your name in Settings first', null, { icon: 'i-user' }); return; }
   S.set.board = S.set.board ? 0 : 1; save(); BOARD.at = 0; rerender();
   toast(S.set.board ? 'You are on the friends board' : 'Hidden from the friends board', null, { icon: 'i-users' });
 };

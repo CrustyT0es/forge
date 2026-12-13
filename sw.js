@@ -2,7 +2,7 @@
    app opens from that kept copy straight away (no waiting on a weak signal). A new build
    arrives through a new worker; the page switches to it at a quiet moment.
    Only Forge's own files under /forge/ are touched; the cloud (Supabase) is never cached. */
-const BUILD = '6779d18fb58c';
+const BUILD = 'de0626ebfa82';
 const CACHE = 'forge-' + BUILD;
 const CORE = ['./', 'app.js?v=' + BUILD, 'vendor/supabase.js?v=' + BUILD, 'manifest.webmanifest'];
 const EXTRA = ['icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'];

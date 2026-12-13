@@ -1860,7 +1860,7 @@ SCREENS.home = {
   head: () => `<div class="ttl"><div class="eyebrow">${esc(greeting())} · Day ${daysOnPath()}</div><h1>${esc(S.name || "Forge")}</h1></div>
     ${flamePill()}${cloudBtn()}<button class="ibtn" data-a="go" data-v="prefs" aria-label="Settings">${ic('i-gear')}</button>`,
   render() {
-    return [movedCard(), heroCard(), riskBanner(), attrStrip(), questCard(), contractCard(), directiveCard(), trainCard(), fuelCard(), bigPictureCard(), pathsGrid()].filter(Boolean).join('');
+    return [movedCard(), heroCard(), riskBanner(), attrStrip(), questCard(), contractCard(), weekVideoRow(), directiveCard(), trainCard(), fuelCard(), bigPictureCard(), pathsGrid()].filter(Boolean).join('');
   },
 };
 function heroCard() {
@@ -2490,7 +2490,7 @@ SCREENS.report = {
 /* ---------- ranks: real players only, scored by the week (it resets every Monday) ---------- */
 // Weekly so nobody's head start counts forever, and "Beat last week" so the real race stays you against you.
 let RTAB = 'week';
-const VID = { open: '' };
+const VID = { open: '', next: false };
 // Be Invictus videos, one a week (checked on YouTube: real uploads that allow embedding). Add more to the end.
 const VIDEOS = [['YIstArpXdAQ', 'Be That Guy.'], ['ZZlI2c_s_m4', 'Nobody Cares, Work Harder.'], ['yIoIzGrM_xA', 'Outwork Everyone.'], ['EpzuVHglGK8', 'To Win You Must Suffer.'],
   ['bbkfFxQ1Jto', 'The Comeback Is Personal.'], ['mK8XBV85_g4', 'Do It Alone.'], ['Lf9p-xUdPrQ', 'I Will Win.'], ['lwq24uAlKHE', 'Work Harder.'],
@@ -2509,8 +2509,9 @@ function weekVideo() { const n = Math.round((keyDate(weekKeys().of) - keyDate('2
 SCREENS.ranks = {
   parent: 'home', title: () => 'Ranks', eyebrow: () => CLOUD_ON && ME ? 'Real players · this week' : 'Real players only',
   render() {
-    if (!(CLOUD_ON && ME)) return noBoard();
-    VID.open = ''; boardLoad();
+    VID.open = VID.next ? weekVideo()[0] : ''; VID.next = false;   // "Watch" on Today opens Ranks playing
+    if (!(CLOUD_ON && ME)) return (WEB ? videoCard() : '') + noBoard();   // the video needs no account (the claude.ai copy cannot embed it)
+    boardLoad();
     return `${videoCard()}<div id="ranks-board" style="display:contents">${friendsBoard()}</div>`;
   },
   // drawing the whole page again would restart a playing video, so then only the board is redrawn
@@ -2524,6 +2525,13 @@ function videoCard() {
     <div class="vid-meta"><div class="grow" style="min-width:0"><div class="over em">Video of the week</div><div class="vid-t">${esc(title)}</div><div class="tiny t3">Be Invictus · a new one every Monday</div></div>
       <a class="btn ghost sm" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">YouTube</a></div></div>`;
 }
+// a small row on Today pointing at it (the player itself lives on Ranks, where a redraw cannot restart it)
+function weekVideoRow() {
+  if (!WEB) return '';
+  const [id, title] = weekVideo();
+  return `<button class="card vid-row" data-a="vidOpen"><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="grow" style="min-width:0"><span class="over em" style="display:block">Video of the week</span><span class="vid-t" style="display:block">${esc(title)}</span><span class="tiny t3">Be Invictus · tap to watch</span></span>${ic('i-play')}</button>`;
+}
+ACT.vidOpen = () => { VID.next = true; go('ranks'); };
 ACT.vidPlay = () => { VID.open = weekVideo()[0]; const c = $('#vid'); if (c) c.outerHTML = videoCard(); };
 ACT.rtab = d => { RTAB = d.v === 'beat' ? 'beat' : 'week'; rerender(); };
 // only real people: the players who switched the board on, plus you (only you see yourself while hidden)
@@ -2636,7 +2644,7 @@ SCREENS.prefs = {
       </div>
       ${CLOUD_ON ? '' : movedCard(true)}
       <div class="card flat"><div class="small t2">${CLOUD_ON ? 'Install it: in your browser menu choose <b>Add to Home screen</b> or <b>Install app</b>. Forge opens full-screen like an app, works offline, and syncs when you are back online.' : 'Install it: in your browser menu choose <b>Add to Home screen</b>. Forge opens full-screen like an app and keeps your progress on this phone. Nothing is ever sent anywhere.'}</div></div>
-      <button class="hr-note" data-a="vtap" style="width:100%;padding:16px">FORGE ${VERSION} · ${CLOUD_ON ? 'your progress, saved for good' : 'built for one person: you'}</button>`;
+      <button class="hr-note" data-a="vtap" style="width:100%;padding:16px">FORGE ${VERSION}${WEB ? ' · build ' + esc(([...document.scripts].map(s => (s.src.split('?v=')[1] || '')).find(Boolean) || '?').slice(0, 6)) : ''} · ${CLOUD_ON ? 'your progress, saved for good' : 'built for one person: you'}</button>`;
   },
 };
 ACT.setName = () => { const v = ($('#set-name').value || '').trim(); if (v) { S.name = v; save(); toast('Name saved', null, { icon: 'i-user' }); rerender(); } };

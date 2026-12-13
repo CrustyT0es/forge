@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://wbqlqllckasbadgqoqgx.supabase.co wss://wbqlqllckasbadgqoqgx.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com; font-src 'self' data:; connect-src 'self' https://wbqlqllckasbadgqoqgx.supabase.co wss://wbqlqllckasbadgqoqgx.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="Your life is the game. Log real work and watch your character become you.">
 <link rel="manifest" href="manifest.webmanifest">
@@ -448,6 +448,13 @@ textarea.inp{height:auto;min-height:110px;padding:13px 15px;line-height:1.5;resi
 .lb-row+.lb-row{border-top:1px solid var(--line)}
 .lb-row.me{background:linear-gradient(90deg,rgba(255,107,26,.16),rgba(255,107,26,.03))}
 .lb-row .pos{font-family:var(--display);font-weight:900;font-size:22px;width:28px;color:var(--fg-3);text-align:center}
+.vid{padding:0;overflow:hidden}
+.vid-frame{position:relative;display:block;width:100%;aspect-ratio:16/9;background:#000;padding:0;border:0}
+.vid-frame img,.vid-frame iframe{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover}
+.vid-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:62px;height:62px;border-radius:50%;display:grid;place-items:center;background:var(--ember,#FF6B1A);color:#fff;box-shadow:0 8px 28px rgba(0,0,0,.55)}
+.vid-play svg{width:26px;height:26px;margin-left:3px}
+.vid-meta{display:flex;gap:12px;align-items:center;padding:12px 14px 14px}
+.vid-t{font-weight:800;font-size:16px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .podium{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:8px;align-items:end}
 .podium .pd{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;min-width:0}
 .podium .blk{width:100%;border-radius:14px 14px 6px 6px;display:flex;align-items:flex-start;justify-content:center;padding-top:8px;font-family:var(--display);font-weight:900;font-size:30px;background:linear-gradient(180deg,var(--s3),var(--s1));border:1px solid var(--line)}
@@ -610,7 +617,7 @@ body.ultra .top{background:linear-gradient(180deg,rgba(11,6,7,.94) 60%,rgba(11,6
   <div id="pop"></div>
   <div id="toasts" aria-live="polite"></div>
 </div>
-<script src="vendor/supabase.js?v=1619fb012755"></script>
-<script src="app.js?v=1619fb012755"></script>
+<script src="vendor/supabase.js?v=0db5ec06ae90"></script>
+<script src="app.js?v=0db5ec06ae90"></script>
 </body>
 </html>

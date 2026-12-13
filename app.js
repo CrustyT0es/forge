@@ -789,7 +789,7 @@ function draw(o = {}) {
   drawTabbar();
   if (sc.after) sc.after();
 }
-function rerender() { const el = scrollerEl(), y = el.scrollTop; draw({ still: 1, keep: 1 }); el.scrollTop = y; }
+function rerender() { const sc = SCREENS[CUR]; if (sc && sc.refresh && sc.refresh()) return; const el = scrollerEl(), y = el.scrollTop; draw({ still: 1, keep: 1 }); el.scrollTop = y; }
 function drawTabbar() {
   const t = tabOf(CUR), btn = ([id, n, i]) => `<button class="tab ${t === id ? 'on' : ''}" data-a="tab" data-v="${id}" aria-label="${n}"${t === id ? ' aria-current="page"' : ''}>${ic(i)}<span>${n}</span></button>`;
   $('#tabbar').innerHTML = (S.live && !(LAYER && LAYER.kind === 'session') ? miniBar() : '') +
@@ -2487,29 +2487,74 @@ SCREENS.report = {
   },
 };
 
-/* ---------- ranks ---------- */
+/* ---------- ranks: real players only, scored by the week (it resets every Monday) ---------- */
+// Weekly so nobody's head start counts forever, and "Beat last week" so the real race stays you against you.
+let RTAB = 'week';
+const VID = { open: '' };
+// Be Invictus videos, one a week (checked on YouTube: real uploads that allow embedding). Add more to the end.
+const VIDEOS = [['YIstArpXdAQ', 'Be That Guy.'], ['ZZlI2c_s_m4', 'Nobody Cares, Work Harder.'], ['yIoIzGrM_xA', 'Outwork Everyone.'], ['EpzuVHglGK8', 'To Win You Must Suffer.'],
+  ['bbkfFxQ1Jto', 'The Comeback Is Personal.'], ['mK8XBV85_g4', 'Do It Alone.'], ['Lf9p-xUdPrQ', 'I Will Win.'], ['lwq24uAlKHE', 'Work Harder.'],
+  ['2irDmWHRAbc', 'One Life. One Chance.'], ['8s4l5zN9B3s', 'Man Up.'], ['yP9SjQpsOc8', 'Be Delusional.'], ['ZK0ZD8kHgYY', 'You Only Have 2 Months Left.']];
+function weekKeys() { const dow = (new Date().getDay() + 6) % 7; return { dow, of: daysAgo(dow), prev: daysAgo(dow + 7) }; }   // weeks start on Monday
+// XP earned this week and last week, read from a save without changing it
+function weekTotals(s) {
+  const dow = (new Date().getDay() + 6) % 7, d = s && s.day, dayTot = d && d.xp ? STAT_IDS.reduce((a, k) => a + (+d.xp[k] || 0), 0) : 0;
+  const on = k => (+(s && s.hist && s.hist[k]) || 0) + (d && d.date === k ? dayTot : 0);
+  let week = 0, last = 0;
+  for (let i = 0; i <= dow; i++) week += on(daysAgo(i));
+  for (let i = dow + 1; i <= dow + 7; i++) last += on(daysAgo(i));
+  return { week: Math.max(0, Math.round(week)), last: Math.max(0, Math.round(last)), of: daysAgo(dow) };
+}
+function weekVideo() { const n = Math.round((keyDate(weekKeys().of) - keyDate('2026-01-05')) / 6048e5), L = VIDEOS.length; return VIDEOS[((n % L) + L) % L]; }
 SCREENS.ranks = {
-  parent: 'home', title: () => 'Ranks', eyebrow: () => CLOUD_ON && ME ? 'Real players · everyone on Forge' : 'Real players only',
+  parent: 'home', title: () => 'Ranks', eyebrow: () => CLOUD_ON && ME ? 'Real players · this week' : 'Real players only',
   render() {
-    if (CLOUD_ON && ME) { boardLoad(); return friendsBoard(); }
-    return noBoard();
+    if (!(CLOUD_ON && ME)) return noBoard();
+    VID.open = ''; boardLoad();
+    return `${videoCard()}<div id="ranks-board" style="display:contents">${friendsBoard()}</div>`;
   },
+  // drawing the whole page again would restart a playing video, so then only the board is redrawn
+  refresh() { const b = $('#ranks-board'); if (!b || !$('#vid-live')) return false; b.innerHTML = friendsBoard(); drawTabbar(); return true; },
 };
+function videoCard() {
+  const [id, title] = weekVideo(), live = VID.open === id;
+  return `<div class="card vid" id="vid">
+    ${live ? `<div class="vid-frame"><iframe id="vid-live" src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&amp;rel=0&amp;playsinline=1" title="${esc(title)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`
+      : `<button class="vid-frame" data-a="vidPlay" aria-label="Play ${esc(title)}"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vid-play">${ic('i-play')}</span></button>`}
+    <div class="vid-meta"><div class="grow" style="min-width:0"><div class="over em">Video of the week</div><div class="vid-t">${esc(title)}</div><div class="tiny t3">Be Invictus · a new one every Monday</div></div>
+      <a class="btn ghost sm" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">YouTube</a></div></div>`;
+}
+ACT.vidPlay = () => { VID.open = weekVideo()[0]; const c = $('#vid'); if (c) c.outerHTML = videoCard(); };
+ACT.rtab = d => { RTAB = d.v === 'beat' ? 'beat' : 'week'; rerender(); };
 // only real people: the players who switched the board on, plus you (only you see yourself while hidden)
 function friendsBoard() {
   if (!BOARD.rows && !BOARD.err) return `<div class="card steel" style="padding:28px;text-align:center"><div class="hr-note">Loading the board…</div></div>`;
-  const mine = { n: S.name || 'You', lv: overall().level, st: liveStreak(), xp: totalXp(), me: 1 };
-  const rows = (BOARD.rows || []).map(r => ({ n: r.name, lv: r.level, st: r.streak, xp: +r.xp, me: r.is_me }));
-  if (!S.set.board) { for (let i = rows.length - 1; i >= 0; i--) if (rows[i].me) rows.splice(i, 1); rows.push(mine); }
-  else if (!rows.some(u => u.me)) rows.push(mine);
-  const all = rows.sort((a, b) => b.xp - a.xp), others = all.filter(u => !u.me).length;
-  const me = all.findIndex(u => u.me), top = all.slice(0, 3), order = [top[1], top[0], top[2]];
+  const wk = weekKeys(), t = weekTotals(S), beat = RTAB === 'beat';
+  const rows = (BOARD.rows || []).filter(r => !r.is_me).map(r => {
+    const now = r.week_of === wk.of, was = r.week_of === wk.prev;   // a row last saved before Monday counts as 0 this week
+    return { n: r.name, lv: r.level, st: r.streak, wk: now ? +r.week_xp || 0 : 0, last: now ? +r.last_week_xp || 0 : was ? +r.week_xp || 0 : 0 };
+  });
+  rows.push({ n: S.name || 'You', lv: overall().level, st: liveStreak(), wk: t.week, last: t.last, me: 1 });   // yours always from this device: it is the freshest
+  rows.forEach(u => { u.pct = u.last > 0 ? Math.floor(u.wk / u.last * 100) : null; });
+  const all = rows.sort(beat ? (a, b) => (a.pct == null) - (b.pct == null) || (b.pct || 0) - (a.pct || 0) || b.wk - a.wk : (a, b) => b.wk - a.wk || b.lv - a.lv);
+  const val = u => beat ? (u.pct == null ? 'Fresh' : u.pct + '%') : fmt(u.wk);
+  const sub = u => beat ? (u.pct == null ? 'No XP last week, so this week sets the bar' : `${fmt(u.wk)} of ${fmt(u.last)} XP`) : `Lv ${u.lv} · ${rankFor(u.lv)}`;
+  const won = u => beat && u.pct != null && u.wk > u.last;
+  const others = all.length - 1, mi = all.findIndex(u => u.me), my = all[mi], up = all[mi - 1], left = 7 - wk.dow;
   const note = BOARD.err && !BOARD.rows ? 'Could not reach the board (you look offline). It fills in when you are back online.'
+    : beat ? (my.pct == null ? 'You had no XP last week, so everything you log this week is a step up.'
+      : my.wk > my.last ? `You beat last week by ${fmt(my.wk - my.last)} XP. Keep going.`
+      : my.wk === my.last ? 'You matched last week. One more thing beats it.'
+      : `You are at ${my.pct}% of last week. ${fmt(my.last - my.wk + 1)} XP more beats it.`)
     : !others ? 'Nobody else is on the board yet. Send a friend the link below and they show up here.'
-    : `You are <b style="color:var(--fg)">#${me + 1}</b> of ${all.length} by lifetime XP.${S.set.board ? '' : ' Only you can see yourself here.'}`;
-  return `<div class="card steel" style="padding:20px 14px 14px"><div class="podium">${order.map((u, k) => u ? `<div class="pd"><div class="nm" style="${u.me ? 'color:var(--ember-2)' : ''}">${esc(u.n)}</div><div class="tiny t3 n">Lv ${u.lv}</div><div class="blk n" style="height:${[78, 104, 62][k]}px">${[2, 1, 3][k]}</div></div>` : '<div></div>').join('')}</div></div>
-    <div class="hr-note">${note}</div>
-    <div class="list">${all.map((u, i) => `<div class="lb-row ${u.me ? 'me' : ''}"><span class="pos n" style="${i < 3 ? 'color:var(--gold)' : ''}">${i + 1}</span><div style="flex:1;min-width:0"><div style="font-weight:700;${u.me ? 'color:var(--ember-2)' : ''}">${esc(u.n)}${u.me && S.name ? ' (you)' : ''}</div><div class="tiny t3 n">Lv ${u.lv} · ${rankFor(u.lv)}</div></div><span class="tag n">${ic('i-flame-o')}${u.st}</span><span class="small t3 n" style="width:58px;text-align:right">${fmt(u.xp)}</span></div>`).join('')}</div>
+    : mi === 0 ? (all[1] && all[1].wk === my.wk ? `You are tied for first with ${esc(all[1].n)}.` : 'You lead this week.')
+    : up.wk === my.wk ? `You are tied with ${esc(up.n)} this week.` : `You are #${mi + 1} this week. ${esc(up.n)} is ${fmt(up.wk - my.wk)} XP ahead.`;
+  const top = all.slice(0, 3), order = [top[1], top[0], top[2]];
+  return `<div class="seg" role="tablist">${[['week', 'This week'], ['beat', 'Beat last week']].map(([k, n]) => `<button class="${RTAB === k ? 'on' : ''}" data-a="rtab" data-v="${k}" role="tab" aria-selected="${RTAB === k}">${n}</button>`).join('')}</div>
+    <div class="hr-note">Week of ${esc(niceDate(wk.of))} · ${left === 1 ? 'resets tomorrow' : `resets in ${left} days`}</div>
+    ${others ? `<div class="card steel" style="padding:20px 14px 14px"><div class="podium">${order.map((u, k) => u ? `<div class="pd"><div class="nm" style="${u.me ? 'color:var(--ember-2)' : ''}">${esc(u.n)}</div><div class="tiny t3 n">${val(u)}</div><div class="blk n" style="height:${[78, 104, 62][k]}px">${[2, 1, 3][k]}</div></div>` : '<div></div>').join('')}</div></div>` : ''}
+    <div class="hr-note">${note}${S.set.board || !others ? '' : ' Only you can see yourself here.'}</div>
+    <div class="list">${all.map((u, i) => `<div class="lb-row ${u.me ? 'me' : ''}"><span class="pos n" style="${i < 3 && others ? 'color:var(--gold)' : ''}">${i + 1}</span><div style="flex:1;min-width:0"><div style="font-weight:700;${u.me ? 'color:var(--ember-2)' : ''}">${esc(u.n)}${u.me && S.name ? ' (you)' : ''}</div><div class="tiny t3 n">${sub(u)}</div></div><span class="tag n">${ic('i-flame-o')}${u.st}</span><span class="small n" style="width:62px;text-align:right;${won(u) ? 'color:var(--gold);font-weight:800' : 'color:var(--fg-3)'}">${val(u)}</span></div>`).join('')}</div>
     ${S.set.board ? '' : `<div class="card flat" style="display:flex;gap:12px;align-items:center"><div class="grow small t2">${S.name ? 'You are hidden. Join to race your friends.' : 'Add your name in Settings to join the board.'}</div>${S.name ? '<button class="btn sm primary" data-a="boardTog">Join the board</button>' : '<button class="btn sm ghost" data-a="go" data-v="prefs">Settings</button>'}</div>`}
     ${inviteCard()}`;
 }
@@ -2517,7 +2562,7 @@ function friendsBoard() {
 function noBoard() {
   return `<div class="card steel" style="padding:24px 18px;text-align:center">${ic('i-trophy')}
     <h3 style="margin-top:10px">Ranks are for real players</h3>
-    <p class="small t2" style="margin-top:8px">The board shows real people with Forge accounts, ranked by lifetime XP. ${CLOUD_ON ? 'Sign in to see it.' : 'This copy of Forge has no accounts, so open the new Forge, sign in and race your friends there.'}</p>
+    <p class="small t2" style="margin-top:8px">The board shows real people with Forge accounts, ranked by the XP they earn each week. ${CLOUD_ON ? 'Sign in to see it.' : 'This copy of Forge has no accounts, so open the new Forge, sign in and race your friends there.'}</p>
     ${CLOUD_ON || typeof NEW_HOME === 'undefined' ? '' : `<a class="btn primary block" style="margin-top:14px" href="${NEW_HOME}" target="_blank" rel="noopener">Open the new Forge</a>`}</div>`;
 }
 function inviteCard() { return CLOUD_ON ? `<div class="card flat"><div class="small t2">Bring a friend: they open the same link, make their own account, and show up here. Their progress is private to them.</div><button class="btn ghost block" data-a="inviteCopy" style="margin-top:10px">${ic('i-copy')}Copy the Forge link</button></div>` : ''; }
@@ -2914,8 +2959,8 @@ function cloudCopy(s) { const c = JSON.parse(JSON.stringify(s)); delete c.live; 
 function withSave(s, fn) { const keep = S; S = s; try { return fn(); } finally { S = keep; } }
 function saveSummary(s) {
   return withSave(s, () => {
-    const lv = overall().level, nm = String(s.name || '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 24);
-    return { level: lv, xp: Math.round(totalXp()), streak: liveStreak(), best_streak: s.streak.best || 0, rank: rankFor(lv), stage: stageFor(lv), board_name: nm || null, on_board: !!(s.set && s.set.board) && !!nm };
+    const lv = overall().level, wk = weekTotals(s), nm = String(s.name || '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 24);
+    return { level: lv, xp: Math.round(totalXp()), streak: liveStreak(), best_streak: s.streak.best || 0, rank: rankFor(lv), stage: stageFor(lv), board_name: nm || null, on_board: !!(s.set && s.set.board) && !!nm, week_xp: wk.week, last_week_xp: wk.last, week_of: wk.of };
   });
 }
 function saveLine(s) {

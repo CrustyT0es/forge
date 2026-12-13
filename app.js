@@ -781,15 +781,34 @@ addEventListener('popstate', () => {
 function pushBack(close) { const b = { close }; BACKS.push(b); hist('pushState', location.hash || '#' + CUR); return b; }
 function dropBack(b) { const i = BACKS.indexOf(b); if (i < 0) return; BACKS.splice(i, 1); queuePops(1); }
 
+function headHTML(sc) {
+  const backBtn = sc.tab ? '' : `<button class="ibtn" data-a="back" aria-label="Back">${ic('i-back')}</button>`;
+  return sc.head ? sc.head() : `${backBtn}<div class="ttl">${sc.eyebrow ? `<div class="eyebrow">${sc.eyebrow()}</div>` : ''}<h1>${sc.title()}</h1></div>${sc.actions ? sc.actions() : ''}`;
+}
 function draw(o = {}) {
   const sc = SCREENS[CUR], el = scrollerEl();
-  const backBtn = sc.tab ? '' : `<button class="ibtn" data-a="back" aria-label="Back">${ic('i-back')}</button>`;
-  el.innerHTML = `<header class="top ${sc.tab ? '' : 'sub'}">${sc.head ? sc.head() : `${backBtn}<div class="ttl">${sc.eyebrow ? `<div class="eyebrow">${sc.eyebrow()}</div>` : ''}<h1>${sc.title()}</h1></div>${sc.actions ? sc.actions() : ''}`}</header><main class="page ${o.still ? '' : 'anim'}" id="page">${sc.render()}</main>`;
+  if (!o.keep) VID.open = '';   // a new page: a video from before does not start playing again
+  el.innerHTML = `<header class="top ${sc.tab ? '' : 'sub'}">${headHTML(sc)}</header><main class="page ${o.still ? '' : 'anim'}" id="page">${sc.render()}</main>`;
   if (!o.keep) el.scrollTop = 0;
   drawTabbar();
   if (sc.after) sc.after();
 }
-function rerender() { const sc = SCREENS[CUR]; if (sc && sc.refresh && sc.refresh()) return; const el = scrollerEl(), y = el.scrollTop; draw({ still: 1, keep: 1 }); el.scrollTop = y; }
+function rerender() { const sc = SCREENS[CUR]; if (sc && sc.refresh && sc.refresh()) return; if (sc && keepVideo(sc)) return; const el = scrollerEl(), y = el.scrollTop; draw({ still: 1, keep: 1 }); el.scrollTop = y; }
+/* a playing video would restart if the page were drawn again (an iframe reloads when it is replaced or even moved),
+   so then everything round it is drawn again and the video card itself is left where it is */
+function keepVideo(sc) {
+  const old = $('#vid'), page = $('#page'), head = $('header.top');
+  if (!$('#vid-live') || !old || !page || old.parentNode !== page || !head) return false;
+  const tmp = document.createElement('template'); tmp.innerHTML = sc.render();
+  const nv = tmp.content.querySelector('#vid');
+  if (!nv || nv.parentNode !== tmp.content) return false;
+  const y = scrollerEl().scrollTop;
+  [...page.childNodes].forEach(n => { if (n !== old) n.remove(); });
+  while (tmp.content.firstChild !== nv) page.insertBefore(tmp.content.firstChild, old);
+  nv.remove(); page.append(tmp.content);
+  head.innerHTML = headHTML(sc); drawTabbar(); if (sc.after) sc.after();
+  scrollerEl().scrollTop = y; return true;
+}
 function drawTabbar() {
   const t = tabOf(CUR), btn = ([id, n, i]) => `<button class="tab ${t === id ? 'on' : ''}" data-a="tab" data-v="${id}" aria-label="${n}"${t === id ? ' aria-current="page"' : ''}>${ic(i)}<span>${n}</span></button>`;
   $('#tabbar').innerHTML = (S.live && !(LAYER && LAYER.kind === 'session') ? miniBar() : '') +
@@ -1860,7 +1879,7 @@ SCREENS.home = {
   head: () => `<div class="ttl"><div class="eyebrow">${esc(greeting())} · Day ${daysOnPath()}</div><h1>${esc(S.name || "Forge")}</h1></div>
     ${flamePill()}${cloudBtn()}<button class="ibtn" data-a="go" data-v="prefs" aria-label="Settings">${ic('i-gear')}</button>`,
   render() {
-    return [movedCard(), heroCard(), riskBanner(), attrStrip(), questCard(), contractCard(), weekVideoRow(), directiveCard(), trainCard(), fuelCard(), bigPictureCard(), pathsGrid()].filter(Boolean).join('');
+    return [movedCard(), WEB ? videoCard() : '', heroCard(), riskBanner(), attrStrip(), questCard(), contractCard(), directiveCard(), trainCard(), fuelCard(), bigPictureCard(), pathsGrid()].filter(Boolean).join('');
   },
 };
 function heroCard() {
@@ -2490,7 +2509,7 @@ SCREENS.report = {
 /* ---------- ranks: real players only, scored by the week (it resets every Monday) ---------- */
 // Weekly so nobody's head start counts forever, and "Beat last week" so the real race stays you against you.
 let RTAB = 'week';
-const VID = { open: '', next: false };
+const VID = { open: '' };   // the video playing now (Today), until the page is left
 // Be Invictus videos, one a week (checked on YouTube: real uploads that allow embedding). Add more to the end.
 const VIDEOS = [['YIstArpXdAQ', 'Be That Guy.'], ['ZZlI2c_s_m4', 'Nobody Cares, Work Harder.'], ['yIoIzGrM_xA', 'Outwork Everyone.'], ['EpzuVHglGK8', 'To Win You Must Suffer.'],
   ['bbkfFxQ1Jto', 'The Comeback Is Personal.'], ['mK8XBV85_g4', 'Do It Alone.'], ['Lf9p-xUdPrQ', 'I Will Win.'], ['lwq24uAlKHE', 'Work Harder.'],
@@ -2508,14 +2527,7 @@ function weekTotals(s) {
 function weekVideo() { const n = Math.round((keyDate(weekKeys().of) - keyDate('2026-01-05')) / 6048e5), L = VIDEOS.length; return VIDEOS[((n % L) + L) % L]; }
 SCREENS.ranks = {
   parent: 'home', title: () => 'Ranks', eyebrow: () => CLOUD_ON && ME ? 'Real players · this week' : 'Real players only',
-  render() {
-    VID.open = VID.next ? weekVideo()[0] : ''; VID.next = false;   // "Watch" on Today opens Ranks playing
-    if (!(CLOUD_ON && ME)) return (WEB ? videoCard() : '') + noBoard();   // the video needs no account (the claude.ai copy cannot embed it)
-    boardLoad();
-    return `${videoCard()}<div id="ranks-board" style="display:contents">${friendsBoard()}</div>`;
-  },
-  // drawing the whole page again would restart a playing video, so then only the board is redrawn
-  refresh() { const b = $('#ranks-board'); if (!b || !$('#vid-live')) return false; b.innerHTML = friendsBoard(); drawTabbar(); return true; },
+  render() { if (!(CLOUD_ON && ME)) return noBoard(); boardLoad(); return friendsBoard(); },
 };
 function videoCard() {
   const [id, title] = weekVideo(), live = VID.open === id;
@@ -2525,13 +2537,6 @@ function videoCard() {
     <div class="vid-meta"><div class="grow" style="min-width:0"><div class="over em">Video of the week</div><div class="vid-t">${esc(title)}</div><div class="tiny t3">Be Invictus · a new one every Monday</div></div>
       <a class="btn ghost sm" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">YouTube</a></div></div>`;
 }
-// a small row on Today pointing at it (the player itself lives on Ranks, where a redraw cannot restart it)
-function weekVideoRow() {
-  if (!WEB) return '';
-  const [id, title] = weekVideo();
-  return `<button class="card vid-row" data-a="vidOpen"><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="grow" style="min-width:0"><span class="over em" style="display:block">Video of the week</span><span class="vid-t" style="display:block">${esc(title)}</span><span class="tiny t3">Be Invictus · tap to watch</span></span>${ic('i-play')}</button>`;
-}
-ACT.vidOpen = () => { VID.next = true; go('ranks'); };
 ACT.vidPlay = () => { VID.open = weekVideo()[0]; const c = $('#vid'); if (c) c.outerHTML = videoCard(); };
 ACT.rtab = d => { RTAB = d.v === 'beat' ? 'beat' : 'week'; rerender(); };
 // only real people: the players who switched the board on, plus you (only you see yourself while hidden)

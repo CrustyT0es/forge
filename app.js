@@ -3567,7 +3567,9 @@ function swRegister() {
   }).catch(e => console.warn('Forge: offline support unavailable', e));
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!had) { had = true; return; }   // the first install, not an update
-    UPDATE_READY = true; if (document.visibilityState === 'hidden') reloadIfQuiet();
+    UPDATE_READY = true; if (document.visibilityState === 'hidden') { reloadIfQuiet(); return; }
+    // on screen: say so, rather than leaving the old version showing until the next time Forge is reopened
+    toast('A new version of Forge is ready', null, { icon: 'i-refresh', gold: 1, action: 'updateNow', label: 'Update', ms: 15000 });
   });
   document.addEventListener('visibilitychange', () => reloadIfQuiet());
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => { if (!p) navigator.storage.persist(); }); } catch (e) { }
@@ -3581,6 +3583,11 @@ function reloadIfQuiet() {
   UPDATE_READY = false; try { if (saveT) writeLocal(); } catch (e) { }
   location.reload();
 }
+ACT.updateNow = () => {
+  if (S && S.live) { toast('Finish or close your workout first, then it updates by itself', null, { icon: 'i-info', ms: 4000 }); return; }
+  closeSheets(); reloadIfQuiet();
+  if (UPDATE_READY) toast('Updating as soon as this sync finishes', null, { icon: 'i-refresh' });
+};
 
 /* ---------- moving in from the old Forge (#move=...) ---------- */
 const MOVE = { code: '', line: '', data: null };

@@ -1215,9 +1215,9 @@ function trainWorkouts() {
       : `<button class="btn primary" style="flex:1" data-a="tplNew">${ic('i-plus')}Build a workout</button><button class="btn ghost" data-a="startEmpty">Quick start</button>`}
       </div></div>`;
   const mine = S.templates.length ? S.templates.map(tplCard).join('')
-    : `<div class="card flat">${emptyHTML('i-layers', 'No workouts of your own yet', 'Pick exercises, set your sets, reps and rest, and save it. Or copy a starter program below and make it yours.', `<button class="btn primary sm" data-a="tplNew">${ic('i-plus')}New workout</button>`)}</div>`;
+    : `<div class="card flat">${emptyHTML('i-layers', 'No workouts of your own yet', 'Pick exercises, set your sets, reps and rest, and save it. Copy a starter program below, or paste a plan a chatbot made for you.', `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center"><button class="btn primary sm" data-a="tplNew">${ic('i-plus')}New workout</button><button class="btn ghost sm" data-a="planOpen">${ic('i-copy')}From a chatbot</button></div>`)}</div>`;
   return `${live}${start}
-    <div class="sec"><h2>My workouts</h2>${S.templates.length ? `<button class="link" data-a="tplNew">+ New</button>` : ''}</div>
+    <div class="sec"><h2>My workouts</h2>${S.templates.length ? `<span style="display:flex;gap:14px"><button class="link" data-a="planOpen">From a chatbot</button><button class="link" data-a="tplNew">+ New</button></span>` : ''}</div>
     ${mine}
     <div class="sec"><h2>Starter programs</h2><span class="meta">Copy and edit</span></div>
     <div class="carousel">${PROGRAMS.map(p => { const t = programTpl(p); return `<div class="prog" data-a="tplOpen" data-v="${p.id}" role="button" tabindex="0">
@@ -1537,6 +1537,445 @@ ACT.measSave = () => {
 };
 
 /* ============================================================
+   WORKOUTS FROM A CHATBOT, the reading part: a plan pasted from
+   ChatGPT, Claude, Gemini... -> workouts. No page and no save here
+   (tests/plan.test.mjs runs it in node):
+   readPlan(text, exercises) -> { workouts, skipped, warmups }
+   Forge's own request (planRequest) asks for one line per exercise,
+   "Bench Press | 4 x 6-8 | 135 lb | rest 150s"; the usual chatbot
+   answers (bullets, "3 sets of 8-10 reps", tables, "Sets: 4" on its
+   own line under the name) are read too.
+   ============================================================ */
+const PLAN_MAX = 20000;
+
+function planRequest(goal, unit) {
+  const kg = unit === 'kg', w = (lb, k) => kg ? k + ' kg' : lb + ' lb';
+  return `I use a workout app called Forge. Write my workouts so Forge can read them.
+My goal: ${String(goal || '').trim() || '(write your goal here: days a week, minutes per workout, the equipment you have)'}
+
+Reply with only the workouts, in exactly this plain-text format. No tables, no bold, nothing else:
+
+Workout: Push Day
+Bench Press | 4 x 6-8 | ${w(135, 60)} | rest 150s
+Incline Dumbbell Press | 3 x 8-10 | ${w(50, 22.5)} | rest 90s
+Plank | 3 x 45s | rest 60s
+Run | ${kg ? '3 km' : '2 mi'}
+
+Rules:
+- Start every workout with a "Workout:" line, then one exercise per line.
+- Each exercise line is: name | sets x reps | weight | rest.
+- Use common gym names for the exercises.
+- Weights in ${kg ? 'kg' : 'lb'}. Leave the weight out for bodyweight exercises.
+- Timed exercises use seconds, like 3 x 45s. Cardio is a distance (${kg ? 'km' : 'mi'}) or minutes.`;
+}
+
+/* ---------- exercise names ---------- */
+const PLAN_ALIAS = {   // squashed name (letters and digits only, singular) -> library id
+  bench: 'bench', benchpress: 'bench', flatbench: 'bench', flatbenchpress: 'bench', barbellbench: 'bench', barbellbenchpress: 'bench', barbellflatbenchpress: 'bench',
+  squat: 'squat', squats: 'squat', barbellsquat: 'squat', barbellbacksquat: 'squat', highbarsquat: 'squat', lowbarsquat: 'squat',
+  overheadpress: 'ohp', ohp: 'ohp', militarypres: 'ohp', militarypress: 'ohp', standingoverheadpress: 'ohp', barbellOverheadpress: 'ohp', barbelloverheadpress: 'ohp', barbellshoulderpress: 'ohp', standingshoulderpress: 'ohp', press: 'ohp',
+  shoulderpress: 'dbpress', dumbbellshoulderpress: 'dbpress', dumbbelloverheadpress: 'dbpress', seatedshoulderpress: 'dbpress', seateddumbbellshoulderpress: 'dbpress', seateddumbbellpress: 'dbpress', dbshoulderpress: 'dbpress',
+  pullup: 'pullup', widegrippullup: 'pullup', chinup: 'chinup', weightedpullup: 'wpullup',
+  pulldown: 'latpull', latpulldown: 'latpull', widegriplatpulldown: 'latpull', cablepulldown: 'latpull',
+  row: 'bbrow', bentoverrow: 'bbrow', barbellbentoverrow: 'bbrow', bentoverbarbellrow: 'bbrow', barbellrow: 'bbrow',
+  dumbbellrow: 'dbrow', onearmrow: 'dbrow', singlearmrow: 'dbrow', singlearmdumbbellrow: 'dbrow', onearmdumbbellrow: 'dbrow', bentoverdumbbellrow: 'dbrow',
+  cablerow: 'cablerow', seatedrow: 'cablerow', seatedcablerow: 'cablerow',
+  romaniandeadlift: 'rdl', rdl: 'rdl', stiffleggeddeadlift: 'rdl', stifflegdeadlift: 'rdl', barbellrdl: 'rdl', dumbbellrdl: 'dbrdl',
+  conventionaldeadlift: 'deadlift', barbelldeadlift: 'deadlift',
+  triceppushdown: 'pushdown', tricepspushdown: 'pushdown', ropepushdown: 'pushdown', triceprope: 'pushdown', tricepropepushdown: 'pushdown', cablepushdown: 'pushdown', cabletricepspushdown: 'pushdown', cabletriceppushdown: 'pushdown', pushdown: 'pushdown',
+  skullcrusher: 'skull', lyingtricepextension: 'skull', lyingtricepsextension: 'skull', ezbarskullcrusher: 'skull',
+  overheadtricepextension: 'ohext', overheadtricepsextension: 'ohext', overheadextension: 'ohext', cableoverheadtricepextension: 'ohext',
+  dip: 'dips', tricepdip: 'dips', benchdip: 'dips', parallelbardip: 'dips', chestdip: 'dipchest',
+  curl: 'dbcurl', bicepcurl: 'dbcurl', bicepscurl: 'dbcurl', dumbbellbicepcurl: 'dbcurl', alternatingdumbbellcurl: 'dbcurl', dumbbellcurl: 'dbcurl', barbellbicepcurl: 'bbcurl', ezbarcurl: 'bbcurl',
+  lateralraise: 'latraise', sideraise: 'latraise', sidelateralraise: 'latraise', dumbbelllateralraise: 'latraise', dumbbellsideraise: 'latraise',
+  reversefly: 'reardelt', reardeltfly: 'reardelt', bentoverreversefly: 'reardelt', reversedumbbellfly: 'reardelt', reardeltraise: 'reardelt',
+  calfraise: 'calfraise', standingcalfraise: 'calfraise', seatedcalfraise: 'scalf',
+  legcurl: 'legcurl', lyinglegcurl: 'legcurl', seatedlegcurl: 'legcurl', hamstringcurl: 'legcurl',
+  lunge: 'lunge', walkinglunge: 'lunge', dumbbelllunge: 'lunge', reverselunge: 'lunge', forwardlunge: 'lunge', alternatinglunge: 'lunge',
+  splitsquat: 'bulgarian', bulgariansplitsquat: 'bulgarian', rearfootelevatedsplitsquat: 'bulgarian', dumbbellbulgariansplitsquat: 'bulgarian',
+  hipthrust: 'hipthrust', barbellhipthrust: 'hipthrust', glutebridge: 'bridge', hipbridge: 'bridge',
+  kettlebellswing: 'kbswing', kbswing: 'kbswing', russiankettlebellswing: 'kbswing',
+  fly: 'dbfly', chestfly: 'dbfly', dumbbellfly: 'dbfly', dumbbellchestfly: 'dbfly', flatdumbbellfly: 'dbfly', cablefly: 'cablefly', cablecrossover: 'cablefly', cablechestfly: 'cablefly', pecfly: 'pecdeck', machinefly: 'pecdeck',
+  inclinedumbbellpress: 'incdb', inclinedumbbellbenchpress: 'incdb', inclinedbpress: 'incdb', inclinepress: 'incbench', inclinebench: 'incbench', inclinebarbellbenchpress: 'incbench', inclinebarbellpress: 'incbench',
+  dumbbellbench: 'dbbench', dumbbellbenchpress: 'dbbench', dumbbellchestpress: 'dbbench', flatdumbbellpress: 'dbbench', flatdumbbellbenchpress: 'dbbench', dbbench: 'dbbench',
+  closegripbench: 'cgbench', closegripbenchpress: 'cgbench',
+  hanginglegraise: 'hlr', legraise: 'hlr', hangingkneeraise: 'hlr',
+  mountainclimber: 'climbers', pushup: 'pushup', pressup: 'pushup', diamondpushup: 'diamond', pikepushup: 'pikepush', situp: 'crunch', abcrunch: 'crunch', abwheel: 'abwheel', abrollout: 'abwheel',
+  facepull: 'facepull', cablefacepull: 'facepull', shrug: 'uprow', goblet: 'goblet', gobletsquat: 'goblet', frontsquat: 'fsquat', hacksquat: 'hack', legpress: 'legpress', legextension: 'legext',
+  jumprope: 'rope', skipping: 'rope', skiprope: 'rope', running: 'run', run: 'run', jog: 'run', jogging: 'run', easyrun: 'run', outdoorrun: 'run', sprint: 'run', sprints: 'run',
+  cycling: 'bike', bike: 'bike', stationarybike: 'bike', exercisebike: 'bike', spinbike: 'bike', bikeride: 'bike', rowing: 'rower', rowingmachine: 'rower', rowerg: 'rower', erg: 'rower',
+  walk: 'walk', walking: 'walk', briskwalk: 'walk', inclinewalk: 'treadmill', treadmillwalk: 'treadmill', treadmillrun: 'treadmill', swimming: 'swim', stairmaster: 'stairs', stairclimber: 'stairs', stairs: 'stairs',
+  farmerwalk: 'farmer', farmerscarry: 'farmer', farmercarry: 'farmer', farmerswalk: 'farmer',
+};
+const PLAN_ABBR = { db: 'dumbbell', dbs: 'dumbbell', bb: 'barbell', kb: 'kettlebell', bw: 'bodyweight', ohp: 'overhead press', rdl: 'romanian deadlift', rdls: 'romanian deadlift', sldl: 'romanian deadlift', ez: 'ez', tricep: 'triceps', bicep: 'biceps', alt: 'alternating', '1': 'one', single: 'one', flye: 'fly', flyes: 'fly', flies: 'fly' };
+function planWords(name) {
+  return String(name).toLowerCase().replace(/&/g, ' and ').replace(/\([^)]*\)/g, ' ').replace(/[’']s\b/g, 's').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean)
+    .flatMap(w => (PLAN_ABBR[w] || w).split(' '))
+    .map(w => ['triceps', 'biceps', 'abs', 'press', 'plus', 'was', 'has', 'its', 'yes'].includes(w) || w.length <= 2 ? w : w.endsWith('sses') ? w.slice(0, -2) : w.endsWith('ches') ? w.slice(0, -2) : w.endsWith('ies') ? w.slice(0, -3) + 'y' : /[^s]s$/.test(w) ? w.slice(0, -1) : w)
+    .map(w => PLAN_ABBR[w] || w)
+    .filter(w => !['the', 'a', 'an', 'of', 'on', 'with', 'and', 'or', 'your', 'using', 'standard', 'regular', 'normal'].includes(w));
+}
+// the closest exercise in the list, or null when nothing is close enough
+function planMatch(name, exercises) {
+  const words = planWords(name); if (!words.length) return null;
+  const sq = words.join(''), byId = id => exercises.find(x => x.id === id) || null;
+  const exact = exercises.find(x => planWords(x.n).join('') === sq); if (exact) return exact;
+  if (PLAN_ALIAS[sq] && byId(PLAN_ALIAS[sq])) return byId(PLAN_ALIAS[sq]);
+  const q = new Set(words); let best = null, top = 0;
+  for (const x of exercises) {
+    const a = new Set(planWords(x.n)); if (!a.size) continue;
+    let both = 0; a.forEach(w => { if (q.has(w)) both++; });
+    if (!both) continue;
+    const union = new Set([...a, ...q]).size;
+    const score = both === a.size ? both / q.size + .2 : both / union * .8;
+    if (score > top + 1e-9) { top = score; best = x; }
+  }
+  return top >= .5 ? best : null;
+}
+// a new exercise's details, from its name and how it is written
+function planGuess(name, it) {
+  const n = ' ' + planWords(name).join(' ') + ' ';
+  const has = re => re.test(n);
+  const t = it.dist ? 'd' : it.time && !it.reps && !it.amrap ? (it.w ? 'wt' : 't')
+    : it.w ? 'wr' : has(/ (push ?up|pull ?up|chin ?up|dip|sit ?up|crunch|burpee|jump|plank|raise leg|leg raise|muscle ?up|bodyweight) /) ? 'r' : 'wr';
+  const m = has(/ (run|jog|sprint|bike|cycl|row(ing)? machine|rower|swim|walk|elliptical|stair|rope|hiit|cardio) /) ? 'cardio'
+    : has(/ (plank|crunch|ab|abs|core|twist|pallof|leg raise|sit ?up|hollow|bug|woodchop|rollout|oblique|v ?up) /) ? 'core'
+    : has(/ (calf) /) ? 'calves' : has(/ (wrist|grip|farmer|carry|forearm) /) ? 'forearms'
+    : has(/ (hamstring|leg curl|good morning|nordic|rdl|romanian) /) ? 'hamstrings'
+    : has(/ (glute|hip thrust|bridge|kickback|abduct) /) ? 'glutes'
+    : has(/ (squat|lunge|leg press|leg extension|step ?up|quad|split) /) ? 'quads'
+    : has(/ (tricep|triceps|pushdown|skull|dip|kickback|extension) /) ? 'triceps'
+    : has(/ (curl) /) ? 'biceps'
+    : has(/ (shoulder|overhead|lateral|delt|arnold|upright|military|raise|shrug|face pull) /) ? 'shoulders'
+    : has(/ (row|pull|lat|deadlift|back|chin) /) ? 'back'
+    : has(/ (bench|chest|fly|pec|push ?up|press up|dip|press) /) ? 'chest' : 'full';
+  const e = has(/ (barbell|ez|trap bar|landmine) /) ? 'barbell' : has(/ (dumbbell) /) ? 'dumbbell' : has(/ (cable|rope) /) ? 'cable'
+    : has(/ (machine|smith|leg press|pec deck) /) ? 'machine' : has(/ (kettlebell) /) ? 'kettlebell' : has(/ (band) /) ? 'band'
+    : m === 'cardio' ? 'cardio' : t === 'r' || t === 't' ? 'bodyweight' : 'other';
+  return { t, m, e };
+}
+
+/* ---------- one line ---------- */
+const PN = '(\\d+(?:[.,]\\d+)?)', PTO = '\\s*(?:-|–|—|to)\\s*';
+const PRE = {
+  sx: new RegExp('(?<![\\d.])(\\d{1,2})\\s*(?:sets?|rounds?)?\\s*[x×*]\\s*(\\d{1,4}(?:[.,]\\d+)?|amrap|max|failure)(?:' + PTO + '(\\d{1,4}))?\\s*(reps?|repetitions?|s|secs?|seconds?|mins?|minutes?|m|km|mi|miles?|meters?|metres?|yards?|yds?|steps?)?\\b', 'i'),
+  so: new RegExp('(?<![\\d.])(\\d{1,2})(?:' + PTO + '\\d{1,2})?\\s*(?:sets?|rounds?)\\s*(?:of|,|x|×|:|-|–|with|@)?\\s*(\\d{1,4}(?:[.,]\\d+)?|amrap|max)(?:' + PTO + '(\\d{1,4}))?\\s*(reps?|repetitions?|s|secs?|seconds?|mins?|minutes?|m|km|mi|miles?|meters?|metres?|yards?|yds?|steps?)?\\b', 'i'),
+  sets: /(?<![\d.])(\d{1,2})(?:\s*(?:-|–|—|to)\s*\d{1,2})?\s*(?:sets?|rounds?)\b|\bsets?\s*[:=]\s*(\d{1,2})\b/i,
+  reps: /(?<![\d.])(\d{1,3})(?:\s*(?:-|–|—|to)\s*(\d{1,3}))?\s*(?:reps?|repetitions?)\b|\breps?\s*[:=]\s*(\d{1,3})(?:\s*(?:-|–|—|to)\s*(\d{1,3}))?/i,
+  amrap: /\b(amrap|as many (?:reps )?as possible|to failure|max(?:imum)? reps)\b/i,
+  rest1: /\brest(?:ing)?\b[^\d\n]{0,24}?(\d+:\d\d|\d+(?:[.,]\d+)?)(?:\s*(?:-|–|—|to)\s*(\d+:\d\d|\d+(?:[.,]\d+)?))?\s*(s|secs?|seconds?|m|mins?|minutes?)?\b/i,
+  rest2: /(?<![\d.])(\d+:\d\d|\d+(?:[.,]\d+)?)(?:\s*(?:-|–|—|to)\s*(\d+:\d\d|\d+(?:[.,]\d+)?))?\s*(s|secs?|seconds?|m|mins?|minutes?)\s*(?:of\s+)?rest\b/i,
+  w1: new RegExp('@\\s*' + PN + '(?:' + PTO + PN + ')?\\s*(lbs?|pounds?|#|kgs?|kilos?|kilograms?)?', 'i'),
+  w2: new RegExp('(?<![\\d.])' + PN + '(?:' + PTO + PN + ')?\\s*(lbs?|pounds?|kgs?|kilos?|kilograms?)\\b', 'i'),
+  w3: /\b(?:weight|load)\s*[:=]\s*(\d+(?:[.,]\d+)?)\s*(lbs?|pounds?|kgs?|kilos?|kilograms?)?/i,
+  bw: /\b(body ?weight|bw)\b/i,
+  time: new RegExp('(?<![\\d.:])' + PN + '(?:' + PTO + PN + ')?\\s*(s|secs?|seconds?|mins?|minutes?|hrs?|hours?|h)\\b', 'i'),
+  clock: /(?<![\d:])(\d{1,2}):(\d\d)\b/,
+  dist: new RegExp('(?<![\\d.])' + PN + '\\s*(km|kilomet(?:er|re)s?|mi|miles?|meters?|metres?|m|yards?|yds?)\\b', 'i'),
+  rpe: /\b(?:@\s*)?RPE\s*\d+(?:[.,]\d)?(?:\s*(?:-|–)\s*\d+(?:[.,]\d)?)?|(?<![\d.])\d{2,3}\s*%(?:\s*(?:of\s*)?(?:1\s*RM|max|one[- ]rep max))?|\bRIR\s*\d+(?:\s*(?:-|–)\s*\d+)?|\btempo\s*[:=]?\s*[\dx]+(?:-[\dx]+){2,3}\b|(?<![\d.-])\d-\d-\d(?:-\d)?(?![\d-])/gi,
+  side: /\b(?:each|per)\s+(side|leg|arm|hand)\b|\/\s*(side|leg|arm)\b/i,
+};
+const pnum = s => parseFloat(String(s).replace(',', '.'));
+const secsOf = (v, unit, bare) => {
+  if (/:/.test(v)) { const [m, s] = v.split(':').map(Number); return m * 60 + s; }
+  const n = pnum(v), u = (unit || '').toLowerCase();
+  return n * (u.startsWith('h') ? 3600 : u.startsWith('m') ? 60 : u.startsWith('s') ? 1 : bare);
+};
+const DIST_KM = { km: 1, kilometer: 1, kilometers: 1, kilometre: 1, kilometres: 1, mi: 1.609344, mile: 1.609344, miles: 1.609344, m: .001, meter: .001, meters: .001, metre: .001, metres: .001, yard: .0009144, yards: .0009144, yd: .0009144, yds: .0009144 };
+const unitKind = u => { u = (u || '').toLowerCase(); return !u ? '' : /^reps?|^repetition|^steps?/.test(u) ? 'reps' : /^(s|secs?|seconds?|mins?|minutes?)$/.test(u) ? 'time' : u === 'm' ? 'm' : DIST_KM[u] ? 'dist' : ''; };
+
+// the numbers in one line; what is left over is its name
+function planSpec(line) {
+  let s = ' ' + line + ' ';
+  const it = { sets: null, reps: null, repsHi: null, amrap: false, time: null, timeHi: null, dist: null, w: null, bw: false, rest: null, notes: [] };
+  const take = (re, f) => { const m = s.match(re); if (!m) return false; f(m); s = s.slice(0, m.index) + ' \u0001 ' + s.slice(m.index + m[0].length); return true; };
+  s = s.replace(PRE.rpe, m => { it.notes.push(m.trim().replace(/^@\s*/, '')); return ' \u0001 '; });
+  take(PRE.side, m => it.notes.push((m[1] || m[2] || 'side').toLowerCase() === 'side' ? 'each side' : 'each ' + (m[1] || m[2]).toLowerCase()));
+  take(PRE.rest1, m => it.rest = (secsOf(m[1], m[3], pnum(m[1]) <= 10 ? 60 : 1) + secsOf(m[2] || m[1], m[3], pnum(m[2] || m[1]) <= 10 ? 60 : 1)) / 2)
+    || take(PRE.rest2, m => it.rest = (secsOf(m[1], m[3], 1) + secsOf(m[2] || m[1], m[3], 1)) / 2);
+  const wt = (v, u) => ({ v: pnum(v), u: !u ? null : /^k/i.test(u) ? 'kg' : 'lb' });
+  take(PRE.w1, m => it.w = wt(m[1], m[3])) || take(PRE.w2, m => it.w = wt(m[1], m[3])) || take(PRE.w3, m => it.w = wt(m[1], m[2]));
+  if (take(PRE.bw, () => { })) it.bw = true;
+  const per = (n, hi, unit) => {   // what one set is: reps, a time or a distance
+    let k = unitKind(unit);
+    if (k === 'm') k = n >= 50 ? 'dist' : 'time';
+    if (k === 'time') { it.time = secsOf(String(n), unit === 'm' ? 'min' : unit, 1); if (hi) it.timeHi = secsOf(String(hi), unit === 'm' ? 'min' : unit, 1); }
+    else if (k === 'dist') it.dist = { v: n, u: (unit || '').toLowerCase() };
+    else { it.reps = Math.round(n); if (hi) it.repsHi = Math.round(+hi); }
+  };
+  const sr = m => { it.sets = +m[1]; if (/amrap|max|failure/i.test(m[2])) it.amrap = true; else per(pnum(m[2]), m[3], m[4]); };
+  if (!take(PRE.sx, sr)) take(PRE.so, sr);
+  if (it.sets == null) take(PRE.sets, m => it.sets = +(m[1] || m[2]));
+  if (it.reps == null && it.time == null && it.dist == null) take(PRE.reps, m => { it.reps = +(m[1] || m[3]); const hi = m[2] || m[4]; if (hi) it.repsHi = +hi; });
+  if (take(PRE.amrap, () => { })) it.amrap = true;
+  if (it.time == null) take(PRE.time, m => { it.time = secsOf(m[1], m[3], 1); if (m[2]) it.timeHi = secsOf(m[2], m[3], 1); }) || take(PRE.clock, m => it.time = +m[1] * 60 + +m[2]);
+  if (it.dist == null) take(PRE.dist, m => { const n = pnum(m[1]), u = m[2].toLowerCase(); if (u === 'm' && n < 50) { if (it.time == null) it.time = n * 60; } else it.dist = { v: n, u }; });
+  // the name: the words before the first number (or after it, for "3x10 push-ups"), notes in brackets kept
+  s = s.replace(/\(([^)]*)\)/g, (a, b) => { b = b.replace(/\u0001/g, '').replace(/^[\s,;:]+|[\s,;:]+$/g, ''); if (/[a-z]{3}/i.test(b) && b.length <= 80) it.notes.push(b); return ' '; });
+  const parts = s.split('\u0001'), tidy = t => t
+    .replace(/[()[\]]/g, ' ').replace(/\b(sets?|reps?|repetitions?|rounds?|of|for|x|each|per|at|rest|with|then|do|perform|between)\b/gi, ' ')
+    .replace(/^[\s:;,.|–—\-*+=/]+|[\s:;,.|–—\-*+=/]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+  let name = tidy(parts[0]);
+  if (!name && parts.length > 1) name = tidy(parts.slice(1).join(' ')).split(/[;,|]/)[0].trim();
+  it.name = name.slice(0, 60);
+  it.spec = it.sets != null || it.reps != null || it.amrap || it.time != null || it.dist != null || it.w != null;
+  if (it.rest != null) it.rest = Math.max(0, Math.min(600, Math.round(it.rest / 5) * 5));
+  return it;
+}
+
+/* ---------- the whole answer ---------- */
+const PLAN_SKIP = /^(?:warm[\s-]?ups?|cool[\s-]?downs?|stretch(?:ing|es)?|mobility|dynamic warm[\s-]?up|recovery|notes?|tips?|progression|nutrition|diet|key (?:notes|tips))\b/i;
+const PLAN_SECTION = /^(?:main (?:workout|lifts?|sets?|block|part)|accessor(?:y|ies)(?: work)?|finisher|circuit(?: \d+)?|superset(?: [a-z\d]+)?|core(?: work| finisher)?|abs|conditioning|strength(?: block)?|hypertrophy|power|cardio(?: block)?|exercises?|workout|training|giant set)$/i;
+const PLAN_DAY = /^(?:(?:week\s*\d+\s*[,:–—-]?\s*)?day\s*\d+|workout\s*[a-z\d]{1,2}|session\s*\d+|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|tue|wed|thu|fri|sat|sun)\b)/i;
+
+function planClean(raw) {
+  let t = String(raw).replace(/[​-‍﻿]/g, '').replace(/ /g, ' ').replace(/\t/g, ' ').trim();
+  let head = false, list = false;
+  if (/^#{1,6}\s/.test(t)) { head = true; t = t.replace(/^#+\s*/, ''); }
+  t = t.replace(/^>\s*/, '');
+  if (/^(?:[-*•+▪◦‣·]|\d{1,2}[.)]|[a-h]\d?[.)]|[A-H]\d[:.)]?)\s+/.test(t)) { list = true; t = t.replace(/^(?:[-*•+▪◦‣·]|\d{1,2}[.)]|[a-h]\d?[.)]|[A-H]\d[:.)]?)\s+/, ''); }
+  t = t.replace(/^\[[ x]\]\s*/i, '').replace(/^exercise\s*\d+\s*[:.)–—-]\s*/i, '');
+  if (/^(\*\*|__)[^*_]+(\*\*|__)\s*:?$/.test(t)) head = true;
+  t = t.replace(/\*\*|__|`|~~/g, '').replace(/(^|\s)[*_](\S[^*_]*\S|\S)[*_](?=\s|$|[:.,])/g, '$1$2');
+  try { t = t.replace(/\p{Extended_Pictographic}️?/gu, ''); } catch (e) { }
+  return { t: t.replace(/\s{2,}/g, ' ').trim(), head, list };
+}
+const PLAN_TABLE = { name: /exercise|movement|lift|name/i, sr: /sets?\s*(?:x|×|\/|&|and)\s*reps?/i, sets: /^sets?$|rounds?/i, reps: /reps?|repetitions?|target/i, w: /weight|load|kg|lb/i, rest: /rest/i, time: /time|duration|hold/i, dist: /distance/i, note: /notes?|tips?|cues?|comments?/i, day: /^day$|^workout$|^session$/i };
+
+function readPlan(text, exercises) {
+  const out = [], skipped = []; let warmups = 0;
+  let cur = null, skipping = false, lastItem = null, table = null, headWk = null;
+  const start = (name, how) => {
+    cur = { name: planName(name), items: [], rest: null, how }; out.push(cur);
+    skipping = false; lastItem = null; headWk = how === 'loose' ? cur : null; return cur;
+  };
+  const add = it => {
+    if (!cur) start('', 'none');
+    if (skipping) { warmups++; return; }
+    if (cur.items.length >= 40) return;
+    it.match = planMatch(it.name, exercises);
+    cur.items.push(it); lastItem = it; headWk = null;
+  };
+  const fill = (into, it) => {   // a line that only has numbers, under the exercise it belongs to
+    for (const k of ['sets', 'reps', 'repsHi', 'time', 'timeHi', 'dist', 'w', 'rest']) if (into[k] == null && it[k] != null) into[k] = it[k];
+    into.amrap = into.amrap || it.amrap; into.bw = into.bw || it.bw; into.notes.push(...it.notes); into.spec = into.spec || it.spec;
+  };
+  const lines = String(text || '').slice(0, PLAN_MAX).split(/\r?\n/);
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) { table = table && table.cols ? table : null; continue; }
+    // markdown tables
+    if (/^\|.*\|$/.test(trimmed) || (table && trimmed.split('|').length >= 3)) {
+      const cells = trimmed.replace(/^\||\|$/g, '').split('|').map(c => planClean(c).t);
+      if (cells.every(c => /^:?-{2,}:?$/.test(c) || !c)) continue;
+      if (!table || !table.cols) {
+        if (cells.some(c => PLAN_TABLE.name.test(c)) && !cells.some(c => /\d/.test(c))) {
+          const cols = {}; cells.forEach((c, i) => { for (const k of ['sr', 'name', 'day', 'sets', 'reps', 'w', 'rest', 'time', 'dist', 'note']) if (cols[k] == null && PLAN_TABLE[k].test(c) && !Object.values(cols).includes(i)) { cols[k] = i; break; } });
+          if (cols.name != null) { table = { cols, day: null }; continue; }
+        }
+        table = { cols: null };
+      }
+      if (table.cols) {
+        const c = table.cols, cell = k => c[k] != null ? (cells[c[k]] || '').trim() : '';
+        if (c.day != null && cell('day') && cell('day') !== table.day) { table.day = cell('day'); start(table.day, 'day'); }
+        const name = cell('name'); if (!name || /^(rest|off)$/i.test(name)) continue;
+        const bits = [];
+        if (cell('sr')) bits.push(cell('sr'));
+        if (cell('sets')) bits.push(/^\d+(\s*(-|–|to)\s*\d+)?$/.test(cell('sets')) ? cell('sets') + ' sets' : cell('sets'));
+        if (cell('reps')) bits.push(/^\d+(\s*(-|–|to)\s*\d+)?$/.test(cell('reps')) ? cell('reps') + ' reps' : cell('reps'));
+        if (cell('time')) bits.push(/^\d+$/.test(cell('time')) ? cell('time') + 's' : cell('time'));
+        if (cell('dist')) bits.push(cell('dist'));
+        if (cell('w') && !/body ?weight|^bw$|^-$|^—$/i.test(cell('w'))) bits.push(/^\d+(?:[.,]\d+)?$/.test(cell('w')) ? '@ ' + cell('w') : cell('w'));
+        if (cell('rest')) bits.push('rest ' + cell('rest'));
+        const it = planSpec(bits.join(' ; ')); it.name = planSpec(name).name || name; it.raw = trimmed;
+        if (cell('note')) it.notes.push(cell('note').slice(0, 80));
+        add(it); continue;
+      }
+      // a table with no header row: read its cells like a line
+    } else table = null;
+    const { t, head, list } = planClean(raw.replace(/^\s*\|\s*|\s*\|\s*$/g, ''));
+    if (!t) continue;
+    if (/^[-=_*]{3,}$/.test(t)) continue;
+    // Forge's own format and its friends: "Workout: Push Day"
+    const named = t.match(/^(?:workout|routine|session|program|plan)\s*(?:[a-z\d]{1,2}\s*)?[:–—-]\s*(.+)$/i);
+    if (named && !planSpec(named[1]).spec) { start(named[1], 'named'); continue; }
+    const day = t.match(PLAN_DAY);
+    if (day && !(t.includes('|'))) {
+      const after = t.slice(day[0].length).replace(/^[\s:.)–—-]+/, '');
+      const sp = planSpec(after);
+      if (!sp.spec || !sp.name) {
+        const label = after.replace(/\([^)]*\)/g, '').replace(/[:\s]+$/, '').trim();
+        start(label || day[0], /\b(rest|off|recovery)\b/i.test(label) && !/\bactive\b/i.test(label) ? 'rest' : 'day');
+        if (cur.how === 'rest') skipping = true;
+        continue;
+      }
+    }
+    const bare = t.replace(/[:\s]+$/, '');
+    if (PLAN_SKIP.test(bare) && (head || list || t.endsWith(':') || bare.split(' ').length <= 5)) {
+      const rest = t.replace(PLAN_SKIP, '').replace(/^[\s:–—-]+/, '');
+      if (rest) { warmups++; continue; }   // "Warm-up: 5 min easy bike" is just that line
+      skipping = true; lastItem = null; continue;   // a warm-up heading: its lines follow
+    }
+    if (PLAN_SECTION.test(bare)) { skipping = false; lastItem = null; continue; }
+    // "Name | 3 x 8 | 135 lb | rest 90s"
+    let it;
+    if (t.includes('|')) { const cells = t.split('|').map(c => c.trim()).filter(Boolean); it = planSpec(cells.slice(1).join(' ; ')); const nm = planSpec(cells[0]); it.name = nm.name; if (nm.spec) fill(it, nm); }
+    else it = planSpec(t);
+    it.raw = t;
+    const restOnly = it.rest != null && !it.spec;
+    if (restOnly && !it.name) { if (lastItem) lastItem.rest = it.rest; else if (cur) cur.rest = it.rest; continue; }
+    if (restOnly && /^(rest|rest between sets|rest periods?)$/i.test(it.name)) { if (lastItem) lastItem.rest = it.rest; else if (cur) cur.rest = it.rest; continue; }
+    if (it.spec && !it.name) {   // "Sets: 4", "3 x 8-10" under its exercise
+      if (lastItem && !skipping) fill(lastItem, it);
+      else if (headWk && cur === headWk && !cur.items.length) {   // that "heading" was an exercise's name after all
+        out.pop(); const nm = headWk.name; cur = out[out.length - 1] || null; headWk = null; it.name = nm; it.raw = nm + ' ' + t; add(it);
+      } else if (!skipping) skipped.push(t);
+      continue;
+    }
+    if (it.spec) { add(it); continue; }
+    // no numbers: an exercise named on its own line, a heading, or words
+    const words = bare.split(/\s+/).length, match = planMatch(bare, exercises);
+    if (skipping && !head) continue;
+    if (match && words <= 6 && !/^(?:here|this|sure|great|below|these|note|tip|focus|goal)\b/i.test(bare) && !t.endsWith('?')) {
+      if (list || head || words <= 4) { const p = planSpec(bare); p.raw = t; p.name = p.name || bare; add(p); continue; }
+    }
+    if ((head || t.endsWith(':')) && words <= 7 && !/^(?:here|this|sure|great|below|these|note|tip|focus|goal|why|how|key|important|remember|optional)\b/i.test(bare)) {
+      start(bare, head ? 'loose' : 'loose'); continue;
+    }
+    if (list && words <= 6 && !/[.!?]$/.test(t)) { const p = planSpec(bare); p.raw = t; p.name = p.name || bare; add(p); continue; }
+    // a line with numbers that is not chat ("Here is your 3-day plan:") may be an exercise Forge missed
+    if (/\d/.test(t) && words <= 12 && !t.endsWith(':') && !/[.!?]$/.test(t) && !/^(?:here|this|sure|great|below|these|that|i |i'|you|your|stay|aim|try|make|keep)\b/i.test(bare)) skipped.push(t);
+  }
+  const workouts = out.filter(w => w.items.length && w.how !== 'rest').slice(0, 12);
+  workouts.forEach(w => w.items.forEach(it => { if (it.rest == null && w.rest != null) it.rest = w.rest; }));
+  return { workouts, skipped: skipped.slice(0, 20), warmups };
+}
+function planName(s) {
+  let n = String(s || '').replace(/\([^)]*\)/g, ' ').replace(/^(?:workout|routine|session|program|plan)\s*[:–—-]\s*/i, '').replace(/[:\s]+$/, '').replace(/\s{2,}/g, ' ').trim();
+  const d = n.match(/^(?:(?:week\s*\d+\s*[,:–—-]?\s*)?day\s*\d+|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\s*[:.)–—-]\s*(.+)$/i);
+  if (d && d[1].trim()) n = d[1].trim();
+  return n.slice(0, 40).trim();
+}
+if (typeof module !== 'undefined') module.exports = { readPlan, planSpec, planMatch, planGuess, planWords, planRequest, planName };
+
+/* ============================================================
+   WORKOUTS FROM A CHATBOT, the screens: copy Forge's request,
+   paste the answer, check what Forge read, save the workouts
+   ============================================================ */
+let PLAN = null;   // { goal, text, read, keep, names }
+ACT.planOpen = () => { closeSheets(); PLAN = { goal: '', text: '', read: null }; sheet(planAskHTML(), { plan: 1 }); };
+function planAskHTML() {
+  const canPaste = !!(navigator.clipboard && navigator.clipboard.readText);
+  return `<div class="shead"><div><div class="over em">Workouts from a chatbot</div><h3 style="margin-top:6px">Use a plan from ChatGPT, Claude or Gemini</h3></div><button class="ibtn" data-a="closeSheet" aria-label="Close">${ic('i-x')}</button></div>
+    <div class="card flat"><div class="over">1 · Ask your chatbot</div>
+      <div class="small t2" style="margin-top:6px">Copy Forge's request and paste it into the chatbot. It asks for the plan in a format Forge reads exactly.</div>
+      <input class="inp" id="pl-goal" data-i="planGoal" placeholder="Your goal (optional): 3 days a week, build muscle…" maxlength="200" value="${esc(PLAN.goal)}" style="margin-top:12px" autocomplete="off">
+      <button class="btn ghost block" style="margin-top:10px" data-a="planCopy">${ic('i-copy')}Copy the request</button>
+      <div id="pl-req"></div></div>
+    <div class="card flat"><div class="over">2 · Paste its answer here</div>
+      <div class="small t3" style="margin-top:6px">Any plan works. Forge reads lists, tables and "3 sets of 8-10" too.</div>
+      <textarea class="inp" id="pl-text" data-i="planText" rows="8" style="min-height:170px;margin-top:10px;font-size:14px" placeholder="Paste the chatbot's answer" maxlength="${PLAN_MAX}">${esc(PLAN.text)}</textarea>
+      <div style="display:flex;gap:10px;margin-top:10px">${canPaste ? `<button class="btn ghost" data-a="planPaste">${ic('i-copy')}Paste</button>` : ''}<button class="btn primary" style="flex:1" data-a="planRead">Read it</button></div></div>`;
+}
+INP.planGoal = v => { PLAN.goal = v; };
+INP.planText = v => { PLAN.text = v; };
+INP.planName = (v, d) => { PLAN.names[+d.x] = v; };
+ACT.planCopy = () => {
+  const txt = planRequest(PLAN.goal, U.wu());
+  const byHand = () => { const h = $('#pl-req'); if (!h) return; h.innerHTML = `<div class="small t3" style="margin-top:10px">Copy this by hand:</div><textarea class="inp" readonly rows="6" style="margin-top:6px;font-size:13px">${esc(txt)}</textarea>`; const a = h.querySelector('textarea'); a.focus(); a.select(); };
+  try { navigator.clipboard.writeText(txt).then(() => toast('Copied. Paste it into your chatbot.', null, { icon: 'i-copy', gold: 1 }), byHand); } catch (e) { byHand(); }
+};
+ACT.planPaste = () => {
+  navigator.clipboard.readText().then(t => {
+    PLAN.text = String(t || '').slice(0, PLAN_MAX); const a = $('#pl-text'); if (a) a.value = PLAN.text;
+    if (!PLAN.text.trim()) toast('Nothing to paste. Copy the chatbot\'s answer first.', null, { icon: 'i-info' });
+  }, () => toast('Hold the box and tap Paste instead', null, { icon: 'i-info' }));
+};
+ACT.planRead = () => {
+  const a = $('#pl-text'); if (a) PLAN.text = a.value;
+  if (!PLAN.text.trim()) { toast('Paste the chatbot\'s answer first', null, { icon: 'i-info' }); return; }
+  const r = readPlan(PLAN.text, allEx());
+  if (!r.workouts.length) { toast('No exercises found in that. Try Copy the request first.', null, { icon: 'i-info', ms: 4500 }); return; }
+  const many = r.workouts.length > 1;
+  PLAN.read = r; PLAN.keep = r.workouts.map(() => true);
+  PLAN.names = r.workouts.map((w, i) => w.name || 'Chatbot workout' + (many ? ' ' + (i + 1) : ''));
+  setSheet(planPreviewHTML());
+};
+ACT.planBack = () => { PLAN.read = null; setSheet(planAskHTML()); };
+ACT.planKeep = d => { const i = +d.x; PLAN.keep[i] = !PLAN.keep[i]; setSheet(planPreviewHTML()); };
+
+// how one exercise will be set up, in words
+function planLine(it, x) {
+  const t = x ? x.t : planGuess(it.name, it).t, sets = planSets(it, t);
+  const per = it.amrap ? 'as many as you can' : it.dist ? trimNum(it.dist.v, 2) + ' ' + it.dist.u
+    : it.time != null ? clock(it.time) + (it.timeHi ? '–' + clock(it.timeHi) : '') : it.reps != null ? it.reps + (it.repsHi ? '–' + it.repsHi : '') + ' reps' : '';
+  const w = it.w && !it.bw ? trimNum(it.w.v) + ' ' + (it.w.u || U.wu()) : '';
+  return [per ? (t === 'd' && sets === 1 ? per : sets + ' × ' + per) : sets + ' sets', w, it.rest ? 'rest ' + clock(it.rest) : ''].filter(Boolean).join(' · ');
+}
+const planSets = (it, t) => clamp(Math.round(it.sets || (t === 'd' ? 1 : 3)), 1, 10);
+function planPreviewHTML() {
+  const r = PLAN.read, kept = PLAN.keep.filter(Boolean).length, all = r.workouts.reduce((n, w) => n + w.items.length, 0);
+  const fresh = new Set(); r.workouts.forEach(w => w.items.forEach(it => { if (!it.match) fresh.add(it.name.toLowerCase()); }));
+  return `<div class="shead"><div><div class="over em">Here is what Forge read</div><h3 style="margin-top:6px">${r.workouts.length} workout${r.workouts.length > 1 ? 's' : ''} · ${all} exercises</h3></div><button class="ibtn" data-a="closeSheet" aria-label="Close">${ic('i-x')}</button></div>
+    ${r.workouts.map((w, i) => `<div class="card flat" style="${PLAN.keep[i] ? '' : 'opacity:.55'}">
+      <div style="display:flex;gap:10px;align-items:center"><input class="inp" style="flex:1;min-width:0" data-i="planName" data-x="${i}" value="${esc(PLAN.names[i])}" maxlength="40" aria-label="Workout name" autocomplete="off">
+        <button class="chip sm ${PLAN.keep[i] ? 'on' : ''}" data-a="planKeep" data-x="${i}" aria-pressed="${PLAN.keep[i]}">${PLAN.keep[i] ? ic('i-check') + 'Saving' : 'Left out'}</button></div>
+      <div class="list" style="margin-top:10px">${w.items.map(it => { const x = it.match;
+        return `<div class="row" style="min-height:52px"><div class="ic">${ic((x ? x.t : planGuess(it.name, it).t) === 'd' ? 'i-run' : 'i-dumbbell')}</div><div class="grow" style="min-width:0">
+          <div class="t">${esc(x ? x.n : planTitle(it.name))}${x ? '' : ' <span class="tiny em">· new exercise</span>'}</div>
+          <div class="s">${esc(planLine(it, x))}${x && planWords(x.n).join('') !== planWords(it.name).join('') ? ` · from “${esc(it.name)}”` : ''}</div></div></div>`; }).join('')}</div></div>`).join('')}
+    ${fresh.size ? `<div class="small t3">${fresh.size === 1 ? 'One exercise is' : fresh.size + ' exercises are'} not in Forge yet, so ${fresh.size === 1 ? 'it gets' : 'they get'} added to your exercises.</div>` : ''}
+    ${r.warmups ? `<div class="small t3">Warm-ups and cool-downs were left out.</div>` : ''}
+    ${r.skipped.length ? `<details class="small t3"><summary>${r.skipped.length} line${r.skipped.length > 1 ? 's' : ''} Forge could not read</summary><div style="margin-top:6px">${r.skipped.map(s => `<div>${esc(s)}</div>`).join('')}</div></details>` : ''}
+    <button class="btn primary block lg" data-a="planSave" ${kept ? '' : 'disabled'}>${ic('i-check')}Save ${kept === 1 ? 'the workout' : kept + ' workouts'}</button>
+    ${kept === 1 ? `<button class="btn ghost block" data-a="planEdit">${ic('i-edit')}Change it before saving</button>` : ''}
+    <button class="btn ghost block" data-a="planBack">Back</button>`;
+}
+const planTitle = n => String(n).replace(/\s+/g, ' ').trim().replace(/\b[a-z]/g, c => c.toUpperCase()).slice(0, 40);
+// a new exercise, or the one already made with that name
+function planExercise(it) {
+  if (it.match) return it.match;
+  const n = planTitle(it.name), had = allEx().find(x => x.n.toLowerCase() === n.toLowerCase()); if (had) return had;
+  const g = planGuess(it.name, it), x = { id: uid('cx'), n, m: g.m, e: g.e, t: g.t, c: '' };
+  S.customEx.push(x); return x;
+}
+// one read workout -> a Forge workout (weights kept in kg, distances in km, like everything else)
+function planTpl(w, name) {
+  return { id: null, name, notes: '', ex: w.items.map(it => {
+    const x = planExercise(it), t = x.t, s = { k: 'n' }, notes = [];
+    const kg = it.w && !it.bw ? (it.w.u === 'kg' ? it.w.v : it.w.u === 'lb' ? it.w.v * KG : U.wIn(it.w.v)) : null;
+    if (t === 'wr' || t === 'wt') s.w = kg; else if (kg != null) notes.push(trimNum(it.w.v) + ' ' + (it.w.u || U.wu()));
+    if (t === 'wr' || t === 'r') { s.r = it.amrap ? null : it.reps; if (it.reps == null && it.time != null) notes.push(clock(it.time)); }
+    if (t === 't' || t === 'wt') s.t = it.time != null ? it.time : it.reps;   // "Plank 3 x 30" is 30 seconds
+    if (t === 'd') { s.d = it.dist ? it.dist.v * (DIST_KM[it.dist.u] || 1) : null; s.t = it.time; }
+    if (it.amrap) notes.push('as many reps as you can');
+    else if (it.repsHi && (t === 'wr' || t === 'r')) notes.push(it.reps + '–' + it.repsHi + ' reps');
+    if (it.timeHi) notes.push(clock(it.time) + '–' + clock(it.timeHi));
+    notes.push(...it.notes);
+    return { id: x.id, rest: it.rest != null ? it.rest : t === 'd' ? 0 : (S.set.rest || 90), note: notes.join(' · ').slice(0, 140), sets: Array.from({ length: planSets(it, t) }, () => Object.assign({}, s)) };
+  }) };
+}
+function planFreeName(name) {
+  const base = (name || '').trim() || 'Chatbot workout', taken = n => S.templates.some(t => t.name.toLowerCase() === n.toLowerCase());
+  let n = base, k = 2; while (taken(n)) n = (base.slice(0, 36) + ' ' + k++); return n;
+}
+ACT.planSave = () => {
+  if (!PLAN || !PLAN.read) return;
+  const picked = PLAN.read.workouts.map((w, i) => [w, i]).filter(([, i]) => PLAN.keep[i]); if (!picked.length) return;
+  const made = [];
+  for (const [w, i] of picked) { const t = planTpl(w, planFreeName(PLAN.names[i])); t.id = uid('t'); t.created = Date.now(); made.push(t); S.templates.unshift(t); }
+  S.templates.splice(0, made.length, ...made);   // in the plan's order, on top
+  PLAN = null; save(); closeSheets(); checkAch(); snd('quest');
+  toast(made.length === 1 ? `${made[0].name} saved` : `${made.length} workouts saved`, null, { icon: 'i-layers', gold: 1, action: 'tplStart', arg: made[0].id, label: 'Start' });
+  TSEG = 'workouts'; if (CUR === 'train') rerender(); else go('train');
+};
+ACT.planEdit = () => {
+  const i = PLAN.keep.indexOf(true); if (i < 0) return;
+  DRAFT = planTpl(PLAN.read.workouts[i], planFreeName(PLAN.names[i])); save();
+  PLAN = null; closeSheets(); openBuilder();
+};
+
+/* ============================================================
    LIVE WORKOUT — logging, previous numbers, live PRs, rest timer,
    guided focus mode, finish + summary, minimised bar
    ============================================================ */
@@ -1760,9 +2199,11 @@ function drawRest() {
   if (S.live.focus || (left <= 0 && !REST_FLASH)) { host.hidden = true; return; }
   host.hidden = false;
   const done = left <= 0, pct = done ? 1 : 1 - left / L.restTotal;
-  host.innerHTML = `<div class="rb ${done ? 'done' : ''}">${ring(pct, 46, 5, done ? '#3DDC97' : 'url(#gHot)', ic(done ? 'i-check' : 'i-hourglass'))}
-    <div style="flex:1;min-width:0"><div class="over">${done ? 'Rest over' : 'Resting'}</div><div class="rt n" id="rb-t">${done ? 'Go' : clock(left)}</div></div>
-    ${done ? `<button class="btn ghost sm" data-a="restSkip">Hide</button>` : `<button class="btn ghost sm" data-a="restAdj" data-v="-15">−15</button><button class="btn ghost sm" data-a="restAdj" data-v="15">+15</button><button class="btn primary sm" data-a="restSkip">Skip</button>`}</div>`;
+  // the time gets the whole top row; the -15 / +15 buttons sit on their own row under it, so they can never cover it
+  host.innerHTML = `<div class="rb ${done ? 'done' : ''}"><div class="rb-top">${ring(pct, 46, 5, done ? '#3DDC97' : 'url(#gHot)', ic(done ? 'i-check' : 'i-hourglass'))}
+    <div class="rb-time"><div class="over">${done ? 'Rest over' : 'Resting'}</div><div class="rt n" id="rb-t">${done ? 'Go' : clock(left)}</div></div>
+    ${done ? `<button class="btn ghost sm" data-a="restSkip">Hide</button>` : `<button class="btn primary sm" data-a="restSkip">Skip</button>`}</div>
+    ${done ? '' : `<div class="rb-adj"><button class="btn ghost sm" data-a="restAdj" data-v="-15" aria-label="15 seconds less rest">−15s</button><button class="btn ghost sm" data-a="restAdj" data-v="15" aria-label="15 seconds more rest">+15s</button></div>`}</div>`;
   const svg = host.querySelector('.ringw svg circle.ring-fg'); if (svg) svg.style.transition = 'stroke-dashoffset .25s linear';
 }
 

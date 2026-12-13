@@ -373,8 +373,13 @@ textarea.inp{height:auto;min-height:110px;padding:13px 15px;line-height:1.5;resi
 .shake{animation:shake .4s}
 @keyframes shake{20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(5px)}}
 .restbar{position:absolute;left:0;right:0;bottom:0;z-index:5;padding-left:var(--gutter-l);padding-right:var(--gutter-r);padding-bottom:calc(12px + env(safe-area-inset-bottom, 0px));pointer-events:none}
-.restbar .rb{pointer-events:auto;display:flex;align-items:center;gap:12px;padding:10px 10px 10px 12px;border-radius:20px;background:rgba(24,24,33,.97);border:1px solid rgba(255,140,66,.35);box-shadow:0 14px 40px rgba(0,0,0,.6);animation:rise .3s var(--ease)}
+.restbar .rb{pointer-events:auto;display:flex;flex-direction:column;gap:8px;padding:10px 10px 10px 12px;border-radius:20px;background:rgba(24,24,33,.97);border:1px solid rgba(255,140,66,.35);box-shadow:0 14px 40px rgba(0,0,0,.6);animation:rise .3s var(--ease)}
 .restbar .rb.done{border-color:rgba(61,220,151,.5)}
+.restbar .rb-top{display:flex;align-items:center;gap:12px}
+.restbar .rb-time{flex:1;min-width:0}
+.restbar .rb-adj{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.restbar .rb-adj .btn{width:100%}
+#s-body{padding-bottom:calc(190px + env(safe-area-inset-bottom, 0px))}
 .restbar .ringw .in svg{width:18px;height:18px;stroke:var(--ember-2);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .restbar .rb.done .ringw .in svg{stroke:var(--good)}
 .sheet .sbody>*{flex-shrink:0}
@@ -617,7 +622,7 @@ body.ultra .top{background:linear-gradient(180deg,rgba(11,6,7,.94) 60%,rgba(11,6
   <div id="pop"></div>
   <div id="toasts" aria-live="polite"></div>
 </div>
-<script src="vendor/supabase.js?v=228dcc3faf1a"></script>
-<script src="app.js?v=228dcc3faf1a"></script>
+<script src="vendor/supabase.js?v=6eba4668e5a2"></script>
+<script src="app.js?v=6eba4668e5a2"></script>
 </body>
 </html>

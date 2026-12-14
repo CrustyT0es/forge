@@ -1155,6 +1155,128 @@ const scoreLabel = t => ({ wr: 'Est. 1RM', r: 'Most reps', t: 'Longest hold', wt
 function scoreShow(t, v) { if (t === 'wr') return U.wf(v); if (t === 'r') return fmt(v) + ' reps'; if (t === 't') return clock(v); if (t === 'd') return U.df(v); if (t === 'wt') return U.wf(Math.floor(v / 1000)); return fmt(v); }
 
 /* ============================================================
+   HOW-TO VIDEOS — one short form demo per library exercise, played
+   in the exercise's page (youtube-nocookie, only once tapped).
+   id -> 'videoId' (wide) or 'videoId|v' (an upright Short).
+   Every id was checked with YouTube's oEmbed (exists, can be embedded).
+   ============================================================ */
+const DEMOS = {
+  bench: 'rT7DgCr-3pg',       // ScottHermanFitness
+  incbench: 'jPLdzuHckI8',    // Buff Dudes Workouts
+  dbbench: 'VmB1G1K7v94',     // ScottHermanFitness
+  incdb: '8iPEnn-ltC8',       // ScottHermanFitness
+  decbench: 'LfyQBUKR8SE',    // ScottHermanFitness
+  dbfly: 'eozdVDA78K0',       // ScottHermanFitness
+  cablefly: 'taI4XduLpTk',    // LIVESTRONG
+  chestpress: 'xUm0BiZCWlQ',  // ScottHermanFitness
+  pecdeck: 'hZ0CGRaKwbQ',     // Hammer Fitness
+  pushup: 'WDIpL0pjun0',      // National Academy of Sports Medicine (NASM)
+  dipchest: 'dX_nSOOJIsE',    // Howcast
+  deadlift: '8np3vKDBJfc|v',  // Jeremy Ethier
+  bbrow: 'HamNqVyElPc|v',     // Bodybuilding.com
+  pendlay: 'h4nkoayPFWw',     // Buff Dudes
+  pullup: 'eGo4IYlbE5g',      // Calisthenicmovement
+  chinup: 'brhRXlOhsAM',      // Buff Dudes Workouts
+  wpullup: 'HuuyDNGrCI8',     // ScottHermanFitness
+  latpull: 'hnSqbBk15tw|v',   // Jeff Nippard
+  cablerow: '7o2oolbmzeI',    // ScottHermanFitness
+  dbrow: 'pYcpY20QaE8',       // ScottHermanFitness
+  tbar: 'j3Igk5nyZE4',        // ScottHermanFitness
+  csrow: 'H75im9fAUMc',       // Men's Health
+  sapull: 'wcVDItawocI',      // Bodybuilding.com
+  rackpull: 'aAjN8zS7Idg',    // Buff Dudes Workouts
+  invrow: 'KOaCM1HMwU0',      // Renaissance Periodization
+  facepull: 'eTCBSFlCJ_s',    // National Academy of Sports Medicine (NASM)
+  backext: 'qtjJUWCnDyE',     // Bodybuilding.com
+  ohp: 'F3QY5vMz_6I',         // Buff Dudes
+  dbpress: 'lfb3ffbrd4Q',     // Buff Dudes Workouts
+  arnold: '3ml7BH7mNwQ',      // Men's Health
+  latraise: '3VcKaXpzqRo',    // ScottHermanFitness
+  clatraise: 'qitQHqNZbeM',   // Colossus Fitness
+  frontraise: '-t7fuZ0KhDA',  // ScottHermanFitness
+  reardelt: '0GSu6Z-Oj7U',    // BowFlex
+  uprow: 'amCU-ziHITM',       // ScottHermanFitness
+  shpress: '3R14MnZbcpw',     // Colossus Fitness
+  pikepush: 'x7_I5SUAd00',    // LivestrongWoman
+  hspu: 'PDKmh0OJ6Ic',        // FitnessFAQs
+  bbcurl: 'dDI8ClxRS04',      // Bodybuilding.com
+  dbcurl: 'ykJmrZ5v0Oo',      // Howcast
+  hammer: 'zC3nLlEvin4',      // ScottHermanFitness
+  inccurl: 'soxrZlIl35U',     // ScottHermanFitness
+  preacher: 'fIWP-FRFNU0',    // KAGED
+  cablecurl: '5z4y7QRTx1w',   // Physique Development
+  conccurl: 'Jvj2wV0vOYU',    // ScottHermanFitness
+  cgbench: 'nEF0bv2FW94',     // ScottHermanFitness
+  skull: 'd_KZxkY_0cM',       // ScottHermanFitness
+  pushdown: '2-LAMcpzODU',    // ScottHermanFitness
+  ohext: '-Vyt2QdsR7E',       // ScottHermanFitness
+  dips: '6MwtkyNC2ZY',        // Muscle & Strength
+  diamond: '1KKU5_p7oH8',     // EvolveYou
+  kickback: '6SS6K3lAwZ8',    // ScottHermanFitness
+  squat: '-bJIpOq-LWk',       // National Academy of Sports Medicine (NASM)
+  fsquat: 'tCS4p5lS5rk',      // Runna
+  goblet: 'MeIiIdhvXT4',      // ScottHermanFitness
+  legpress: 'IZxyjW7MPJQ',    // ScottHermanFitness
+  hack: '0tn5K9NlCfo',        // Bodybuilding.com
+  legext: 'YyvSfVjQeL0',      // ScottHermanFitness
+  bulgarian: '9p5e2BSvoLs|v', // Bodybuilding.com
+  lunge: 'Pbmj6xPo-Hw',       // Buff Dudes Workouts
+  stepup: 'vOiHvzj5XhA',      // Runna
+  bwsquat: 'm0GcZ24pK6k',     // Bupa Health
+  pistol: 'NTf8YRWfOHY',      // Simonster Strength
+  wallsit: 'y-wV4Venusw',     // ScottHermanFitness
+  rdl: '7j-2w4-P14I',         // Nuffield Health
+  dbrdl: 'FQKfr1YDhEk',       // ScottHermanFitness
+  legcurl: '1Tq3QdYUuHs',     // ScottHermanFitness
+  nordic: '3-4pKUhkzoQ',      // Movement Project PT
+  goodmorning: '0Syp9iyINZ4', // Runna
+  hipthrust: 'SEdqd1n0cvg',   // ScottHermanFitness
+  bridge: '8bbE64NuDTU',      // ScottHermanFitness
+  ckick: 'n-cgsNePyFo|v',     // Gerardi Performance
+  sumo: '1ltxpKdXkG4',        // Runna
+  calfraise: 'MAMzF7iZNkc',   // Bodybuilding.com
+  scalf: 'ORY-ke6vcgk',       // Runna
+  plank: 'pSHjTRCQxIw',       // ScottHermanFitness
+  splank: 'XeN4pEZZJNI',      // Well+Good
+  hlr: 'Pr1ieGZ5atk',         // ATHLEAN-X
+  cablecrunch: 'ToJeyhydUxU', // Testosterone Nation
+  abwheel: 'rqiTPdK1c_I',     // Mind Pump TV
+  twist: 'wkD8rjkodUI',       // Howcast
+  hollow: 'hf00_b2sRdc',      // Men's Health
+  deadbug: 'GbSC02oU3To',     // Hinge Health
+  crunch: '0t4t3IpiEao',      // Well+Good
+  climbers: 'cnyTQDSE884',    // Well+Good
+  kbswing: 'YSxHifyI6s8',     // Men's Health
+  clean: 'ORGBFvyUwGs',       // Peak Strength
+  thruster: 'L219ltL15zk',    // CrossFit
+  burpee: 'G2hv_NYhM-A',      // BuiltLean
+  farmer: 'Fkzk_RqlYig',      // Buff Dudes
+  wristcurl: '7ac_qmBjkFI',   // LIVESTRONG
+  hang: 'OT-wTpxP9uo',        // Flow Motion Fitness
+  run: 'LnNse_AwPyE',         // Sunny Health & Fitness
+  treadmill: 'E7sgqy7r6yc',   // Naomi Kong
+  bike: 'UuOCJlwkeXA',        // Spinning
+  rower: '4zWu1yuJ0_g',       // concept2usa
+  walk: 'lrhkfx2sWVU',        // SIKANA English
+  swim: 'Tz2aUjNFu_s',        // Brio Leisure
+  rope: 'fm0WpJsWBA8',        // 12 Minute Athlete
+  stairs: 'nsMRH2cEybM',      // LA Fitness
+};
+let DEMO_OPEN = '';
+function demoOf(x) { const d = x && DEMOS[x.id]; if (!d) return null; const [id, v] = d.split('|'); return { id, tall: v === 'v' }; }
+function demoCard(x) {
+  const d = demoOf(x);
+  if (!d) return WEB ? `<a class="btn ghost block" href="https://www.youtube.com/results?search_query=${encodeURIComponent(x.n + ' exercise proper form')}" target="_blank" rel="noopener">${ic('i-play')}Find a how-to video on YouTube</a>` : '';
+  if (!WEB) return '';   // the claude.ai copy cannot show YouTube
+  const live = DEMO_OPEN === x.id;
+  return `<div class="card vid demo ${d.tall ? 'tall' : ''}" id="demo"><div class="over" style="padding:12px 14px 8px">Watch how</div>
+    ${live ? `<div class="vid-frame"><iframe src="https://www.youtube-nocookie.com/embed/${d.id}?autoplay=1&amp;rel=0&amp;playsinline=1" title="How to do ${esc(x.n)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`
+      : `<button class="vid-frame" data-a="demoPlay" data-v="${x.id}" aria-label="Play how to do ${esc(x.n)}"><img src="https://i.ytimg.com/vi/${d.id}/hqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vid-play">${ic('i-play')}</span></button>`}
+    <div class="vid-meta"><div class="grow tiny t3">A short form demo from YouTube</div><a class="btn ghost sm" href="https://www.youtube.com/watch?v=${d.id}" target="_blank" rel="noopener">YouTube</a></div></div>`;
+}
+ACT.demoPlay = d => { DEMO_OPEN = d.v; const c = $('#demo'); if (c) c.outerHTML = demoCard(exById(d.v)); };
+
+/* ============================================================
    TRAIN — custom workouts first: templates, builder, picker,
    exercises, history, records, body
    ============================================================ */
@@ -1441,6 +1563,7 @@ ACT.exInfo = d => {
   const pts = h.slice(0, 24).reverse().map(e => ({ x: e.w.start, y: t === 'wr' ? U.w(e.score) : t === 'd' ? U.d(e.score) : e.score, l: niceDate(dkey(new Date(e.w.start))) }));
   const yf = t === 'wr' ? v => trimNum(v) : t === 't' ? v => clock(v) : t === 'd' ? v => trimNum(v, 1) : v => fmt(v);
   sheet(`<div class="shead"><div><div class="over em">${MUSCLES[x.m] || ''} · ${EQUIP[x.e] || ''}</div><h3 style="margin-top:6px">${esc(x.n)}</h3></div><button class="ibtn" data-a="closeSheet" aria-label="Close">${ic('i-x')}</button></div>
+    ${(DEMO_OPEN = '', demoCard(x))}
     ${x.c ? `<div class="starter">${esc(x.c)}</div>` : ''}
     <div class="grid2">${tile(scoreLabel(t), r && r.best ? scoreShow(t, r.best) : '—')}${tile(t === 'wr' || t === 'wt' ? 'Heaviest' : 'Sessions', t === 'wr' || t === 'wt' ? (r && r.wMax ? U.wf(r.wMax) : '—') : h.length)}
       ${tile('Best set', r && r.set ? esc(setText(t, r.set)) : '—')}${tile(t === 'wr' ? 'Total volume' : 'Sessions', t === 'wr' ? U.big(sum(h, e => e.vol)) : h.length)}</div>

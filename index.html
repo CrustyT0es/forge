@@ -460,6 +460,14 @@ textarea.inp{height:auto;min-height:110px;padding:13px 15px;line-height:1.5;resi
 .vid-play svg{width:26px;height:26px;margin-left:3px}
 .demo .vid-meta{padding:10px 14px 12px}
 .demo.tall .vid-frame{aspect-ratio:9/16;width:min(100%, calc(min(50vh, 460px) * 9 / 16));margin:0 auto}
+.ddrop{display:flex;flex-direction:column;gap:8px}
+.ddrop-t{display:flex;align-items:center;gap:8px;align-self:flex-start;min-height:36px;padding:6px 12px 6px 10px;border-radius:999px;border:1px solid var(--line,#2A2A36);background:transparent;color:var(--fg-2,#C9C9D6);font-weight:700;font-size:13px}
+.ddrop-t svg{width:15px;height:15px}
+.ddrop-t .ddrop-c{transition:transform .2s}
+.ddrop.open .ddrop-t{color:var(--ember-2,#FF8A3D);border-color:currentColor}
+.ddrop.open .ddrop-t .ddrop-c{transform:rotate(180deg)}
+.ddrop .vid-frame{border-radius:14px;overflow:hidden}
+.ddrop.tall .vid-frame{aspect-ratio:9/16;width:min(100%, calc(min(50vh, 460px) * 9 / 16));margin:0 auto}
 .vid-meta{display:flex;gap:12px;align-items:center;padding:12px 14px 14px}
 .vid-t{font-weight:800;font-size:16px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .podium{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:8px;align-items:end}
@@ -624,7 +632,7 @@ body.ultra .top{background:linear-gradient(180deg,rgba(11,6,7,.94) 60%,rgba(11,6
   <div id="pop"></div>
   <div id="toasts" aria-live="polite"></div>
 </div>
-<script src="vendor/supabase.js?v=337086567bad"></script>
-<script src="app.js?v=337086567bad"></script>
+<script src="vendor/supabase.js?v=e811b65879c9"></script>
+<script src="app.js?v=e811b65879c9"></script>
 </body>
 </html>

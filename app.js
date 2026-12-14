@@ -1276,6 +1276,43 @@ function demoCard(x) {
 }
 ACT.demoPlay = d => { DEMO_OPEN = d.v; const c = $('#demo'); if (c) c.outerHTML = demoCard(exById(d.v)); };
 
+/* ---------- the "Watch how" dropdown on exercise cards (workout, focus mode, builder) ----------
+   key = where it sits + the exercise ('s:bench'); it stays shut until tapped, and only the
+   thumbnail shows until ▶ is tapped, so nothing loads from YouTube unless asked. */
+const DROP = { open: new Set(), play: '' };
+function demoDrop(x, where) {
+  if (!WEB || !x) return '';
+  const key = where + ':' + x.id, open = DROP.open.has(key), d = demoOf(x);
+  const head = `<button class="ddrop-t" data-a="ddToggle" data-k="${key}" aria-expanded="${open}">${ic('i-play')}<span>Watch how</span>${ic('i-down', 'ddrop-c')}</button>`;
+  if (!open) return `<div class="ddrop" data-dd="${key}">${head}</div>`;
+  if (!d) return `<div class="ddrop open" data-dd="${key}">${head}<a class="btn ghost sm block" href="https://www.youtube.com/results?search_query=${encodeURIComponent(x.n + ' exercise proper form')}" target="_blank" rel="noopener">Find a how-to video on YouTube</a></div>`;
+  const live = DROP.play === key;
+  return `<div class="ddrop open ${d.tall ? 'tall' : ''} ${live ? 'playing' : ''}" data-dd="${key}">${head}
+    ${live ? `<div class="vid-frame"><iframe src="https://www.youtube-nocookie.com/embed/${d.id}?autoplay=1&amp;rel=0&amp;playsinline=1" title="How to do ${esc(x.n)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`
+      : `<button class="vid-frame" data-a="ddPlay" data-k="${key}" aria-label="Play how to do ${esc(x.n)}"><img src="https://i.ytimg.com/vi/${d.id}/hqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="vid-play">${ic('i-play')}</span></button>`}</div>`;
+}
+function ddRedraw(key) {
+  const [where, id] = key.split(':'), x = exById(id);
+  document.querySelectorAll(`.ddrop[data-dd="${key}"]`).forEach(el => { el.outerHTML = demoDrop(x, where); });
+}
+ACT.ddToggle = d => { const k = d.k; if (DROP.open.has(k)) { DROP.open.delete(k); if (DROP.play === k) DROP.play = ''; } else DROP.open.add(k); ddRedraw(k); };
+ACT.ddPlay = d => { const was = DROP.play; DROP.play = d.k; if (was && was !== d.k) ddRedraw(was); ddRedraw(d.k); };
+// redraw host with html but keep a playing video playing: a moved iframe normally reloads, but
+// moveBefore (Chrome 133+, so Brave/Chrome on Android) moves it with its state intact
+function redrawKeeping(host, html) {
+  const live = DROP.play && host.querySelector('.ddrop.playing');
+  if (!live || typeof host.moveBefore !== 'function') { host.innerHTML = html; return; }
+  const tmp = document.createElement('template'); tmp.innerHTML = html;
+  const slot = tmp.content.querySelector(`.ddrop[data-dd="${live.dataset.dd}"]`);
+  if (!slot) { DROP.play = ''; host.innerHTML = html; return; }
+  try {
+    host.moveBefore(live, host.firstChild);
+    [...host.childNodes].forEach(n => { if (n !== live) n.remove(); });
+    host.append(tmp.content);               // slot is now in the page, where the video belongs
+    slot.parentNode.moveBefore(live, slot); slot.remove();
+  } catch (e) { host.innerHTML = html; }
+}
+
 /* ============================================================
    TRAIN — custom workouts first: templates, builder, picker,
    exercises, history, records, body
@@ -1389,17 +1426,18 @@ function openBuilder() {
 }
 function drawBuilder(first) {
   const b = $('#b-body'); if (!b) return; const y = b.scrollTop;
-  b.innerHTML = `<div style="display:flex;flex-direction:column;gap:14px">
+  redrawKeeping(b, `<div style="display:flex;flex-direction:column;gap:14px">
     <input class="inp big" id="b-name" placeholder="Name it: Push Day, Legs, Home…" value="${esc(DRAFT.name)}" data-i="bName" maxlength="40" autocomplete="off">
     <textarea class="inp" id="b-notes" rows="2" style="min-height:64px" placeholder="Notes (optional)" data-i="bNotes" maxlength="300">${esc(DRAFT.notes || '')}</textarea>
     ${DRAFT.ex.map(builderBlock).join('') || `<div class="card flat">${emptyHTML('i-dumbbell', 'Add your first exercise', `Search ${EXLIB.length}+ exercises or make your own.`)}</div>`}
-    <button class="btn ghost block lg" data-a="bAdd">${ic('i-plus')}Add exercises</button></div>`;
+    <button class="btn ghost block lg" data-a="bAdd">${ic('i-plus')}Add exercises</button></div>`);
   if (!first) b.scrollTop = y;
 }
 function builderBlock(e, i) {
   const x = exById(e.id), cs = cols(x.t);
   return `<div class="excard" id="bx-${i}">
     <div class="exh"><div class="grow"><div class="exn">${esc(x.n)}</div><div class="exm">${MUSCLES[x.m] || ''} · ${TYPES[x.t]}</div></div><button class="ibtn sm clear" data-a="bMenu" data-x="${i}" aria-label="Exercise options">${ic('i-more')}</button></div>
+    ${demoDrop(x, 'b')}
     <div class="brow head"><span>Set</span>${cs.map(([, h]) => `<span>${h()}</span>`).join('')}<span></span></div>
     ${e.sets.map((s, si) => `<div class="brow"><span class="sn">${si + 1}</span>${cs.map(([f]) => `<input inputmode="${fieldMode(f)}" data-i="bSet" data-x="${i}" data-s="${si}" data-f="${f}" value="${fieldShow(f, s[f])}" placeholder="${f === 'w' || f === 'd' ? 'any' : f === 't' ? '0:45' : '—'}" aria-label="Set ${si + 1} ${f}" autocomplete="off">`).join('')}<button class="ibtn sm clear" data-a="bDelSet" data-x="${i}" data-s="${si}" aria-label="Remove set">${ic('i-x')}</button></div>`).join('')}
     <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
@@ -2148,7 +2186,7 @@ ACT.sRenameOk = () => { const v = ($('#s-rn').value || '').trim(); if (v) { S.li
 function drawSession(first) {
   const b = $('#s-body'); if (!b || !S.live) return;
   const y = b.scrollTop;
-  b.innerHTML = S.live.focus ? focusView() : listView();
+  redrawKeeping(b, S.live.focus ? focusView() : listView());
   if (!first) b.scrollTop = y;
   drawRest();
 }
@@ -2184,6 +2222,7 @@ function exCard(e, i) {
   return `<div class="excard" id="sx-${i}">
     <div class="exh"><div class="grow"><button class="exn" data-a="exInfo" data-v="${x.id}" style="text-align:left">${esc(x.n)}</button><div class="exm">${MUSCLES[x.m] || ''}${e.rest ? ` · ${clock(e.rest)} rest` : ''}${S.prs[x.id] && S.prs[x.id].best ? ` · Best ${scoreShow(x.t, S.prs[x.id].best)}` : ''}</div></div><button class="ibtn sm clear" data-a="sExMenu" data-x="${i}" aria-label="Exercise options">${ic('i-more')}</button></div>
     ${e.note ? `<div class="small t2" style="padding:0 2px">${esc(e.note)}</div>` : ''}
+    ${demoDrop(x, 's')}
     <div class="sethead ${two ? '' : 'c2'}"><span>Set</span><span>Previous</span>${cs.map(([, h]) => `<span>${h()}</span>`).join('')}<span></span></div>
     ${e.sets.map((s, si) => setRow(e, i, si)).join('')}
     <button class="addset" data-a="sAddSet" data-x="${i}">${ic('i-plus')}Add set</button></div>`;
@@ -2284,7 +2323,7 @@ function focusView() {
     return `<div class="focusview"><div class="over em" style="margin-top:6px">Rest</div>
       <div class="bigtimer" id="f-timer">${bigRing(clamp((L.restEnd - Date.now()) / 1000 / (L.restTotal || 1), 0, 1))}<div class="in"><div class="tv n" id="f-t">${clock((L.restEnd - Date.now()) / 1000)}</div><div class="small t3" style="margin-top:6px">of ${clock(L.restTotal)}</div></div></div>
       <div style="display:flex;gap:10px"><button class="btn ghost" data-a="restAdj" data-v="-15">−15s</button><button class="btn ghost" data-a="restAdj" data-v="15">+15s</button><button class="btn primary" data-a="restSkip">Skip rest</button></div>
-      <div class="card flat" style="width:100%;text-align:left"><div class="over">Up next</div><div style="font-weight:750;font-size:18px;margin-top:5px">${esc(x.n)}</div><div class="small t3" style="margin-top:3px">Set ${setLabel(e, c.si)} of ${nSet} · ${esc(cols(x.t).map(([f]) => { const h = s[f] ?? hintVal(e, c.si, f); return h != null ? fieldShow(f, h) + (f === 'w' ? ' ' + U.wu() : f === 'r' ? ' reps' : f === 'd' ? ' ' + U.du() : '') : '—'; }).join(' × '))}</div></div></div>`;
+      <div class="card flat" style="width:100%;text-align:left"><div class="over">Up next</div><div style="font-weight:750;font-size:18px;margin-top:5px">${esc(x.n)}</div><div class="small t3" style="margin-top:3px">Set ${setLabel(e, c.si)} of ${nSet} · ${esc(cols(x.t).map(([f]) => { const h = s[f] ?? hintVal(e, c.si, f); return h != null ? fieldShow(f, h) + (f === 'w' ? ' ' + U.wu() : f === 'r' ? ' reps' : f === 'd' ? ' ' + U.du() : '') : '—'; }).join(' × '))}</div>${demoDrop(x, 'f')}</div></div>`;
   }
   const field = f => { const v = s[f] ?? hintVal(e, c.si, f); const lab = f === 'w' ? U.wu() : f === 'r' ? 'reps' : f === 't' ? 'time' : U.du();
     return `<div style="display:flex;flex-direction:column;align-items:center;gap:8px"><div class="lbl">${lab}</div><div class="stepper"><button data-a="fStep" data-f="${f}" data-v="-1" aria-label="Less">−</button><b class="n" style="min-width:86px;font-size:30px">${v != null ? fieldShow(f, v) : '—'}</b><button data-a="fStep" data-f="${f}" data-v="1" aria-label="More">+</button></div></div>`; };
@@ -2293,6 +2332,7 @@ function focusView() {
     <div class="over em">Exercise ${exIdx} of ${L.ex.length} · Set ${setLabel(e, c.si)} of ${nSet}${s.k === 'w' ? ' · warm-up' : ''}</div>
     <div class="disp" style="font-size:44px;text-wrap:balance">${esc(x.n)}</div>
     ${x.c ? `<p class="t2" style="max-width:320px">${esc(x.c)}</p>` : ''}
+    <div style="width:100%;text-align:left">${demoDrop(x, 'f')}</div>
     <div class="small t3">Last time: ${ps ? esc(setText(x.t, ps)) : 'first time'}${S.prs[x.id] && S.prs[x.id].best ? ` · Best ${scoreShow(x.t, S.prs[x.id].best)}` : ''}</div>
     <div style="display:flex;gap:16px;flex-wrap:wrap;justify-content:center;margin:6px 0">${cols(x.t).map(([f]) => field(f)).join('')}</div>
     <button class="btn primary block lg" data-a="sDone" data-x="${c.i}" data-s="${c.si}">${ic('i-check')}Log set${e.rest ? ' · rest ' + clock(e.rest) : ''}</button>
